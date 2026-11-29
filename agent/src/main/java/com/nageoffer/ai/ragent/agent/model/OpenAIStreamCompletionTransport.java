@@ -23,20 +23,24 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.nageoffer.ai.ragent.agent.trace.AgentTraceContextKeys;
 import io.agentscope.core.model.ModelException;
 import io.agentscope.core.model.transport.HttpRequest;
 import io.agentscope.core.model.transport.HttpResponse;
 import io.agentscope.core.model.transport.HttpTransport;
 import io.agentscope.core.model.transport.HttpTransportException;
+import io.opentelemetry.context.Context;
 import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * OpenAI 兼容流的完整性校验：SDK 2.0.2 不看结束原因，流断在工具参数中途也会拿半截参数执行工具
  * 带工具调用的只认 tool_calls，且每个调用的参数恰好是一个 JSON 对象；纯文字只认 stop；其余一律按回复不完整报错
+ * 顺带截下缓存写入量：SDK 的 OpenAIUsage 只映射 cached_tokens，cache_write_tokens 在它那里就丢了
  */
 public class OpenAIStreamCompletionTransport implements HttpTransport {
 
@@ -56,18 +60,24 @@ public class OpenAIStreamCompletionTransport implements HttpTransport {
     }
 
     /**
-     * 非流式只有摘要器与 Judge 在用，它们自己只认 stop
+     * 非流式只有摘要器与 Judge 在用，它们自己只认 stop；execute 是同步方法够不着 Reactor 上下文，接收器从 OTel 上下文取
      */
     @Override
     public HttpResponse execute(HttpRequest request) throws HttpTransportException {
-        return delegate.execute(request);
+        HttpResponse response = delegate.execute(request);
+        AtomicReference<Integer> cacheWrite = Context.current().get(AgentTraceContextKeys.CACHE_WRITE_SINK);
+        JsonNode root = cacheWrite == null ? null : readTree(response.getBody());
+        if (root != null) {
+            captureCacheWrite(root, cacheWrite);
+        }
+        return response;
     }
 
     @Override
     public Flux<String> stream(HttpRequest request) {
         // 流状态跟着单次订阅走，类上不存
-        return Flux.defer(() -> {
-            StreamState state = new StreamState();
+        return Flux.deferContextual(ctxView -> {
+            StreamState state = new StreamState(ctxView.getOrDefault(AgentTraceContextKeys.CACHE_WRITE_SINK, null));
             return delegate.stream(request)
                     .doOnNext(state::accept)
                     .concatWith(Flux.defer(() -> {
@@ -87,14 +97,22 @@ public class OpenAIStreamCompletionTransport implements HttpTransport {
     private final class StreamState {
 
         private final Map<Integer, StringBuilder> arguments = new LinkedHashMap<>();
+        private final AtomicReference<Integer> cacheWrite;
         private Integer current;
         private String finishReason;
         private boolean refused;
+
+        StreamState(AtomicReference<Integer> cacheWrite) {
+            this.cacheWrite = cacheWrite;
+        }
 
         void accept(String data) {
             JsonNode root = readTree(data);
             if (root == null) {
                 return;
+            }
+            if (cacheWrite != null) {
+                captureCacheWrite(root, cacheWrite);
             }
             for (JsonNode choice : root.path("choices")) {
                 if (choice.hasNonNull("finish_reason")) {
@@ -158,6 +176,13 @@ public class OpenAIStreamCompletionTransport implements HttpTransport {
 
         private ModelException incomplete(String reason) {
             return new ModelException(provider + " 回复不完整: " + reason, null, provider);
+        }
+    }
+
+    private static void captureCacheWrite(JsonNode root, AtomicReference<Integer> sink) {
+        JsonNode written = root.path("usage").path("prompt_tokens_details").path("cache_write_tokens");
+        if (written.isInt()) {
+            sink.set(written.asInt());
         }
     }
 

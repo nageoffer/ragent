@@ -24,21 +24,33 @@ import com.nageoffer.ai.ragent.agent.memory.AgentMemoryFlusher;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemorySnapshot;
 import com.nageoffer.ai.ragent.agent.memory.AgentUserMemoryMiddleware;
 import com.nageoffer.ai.ragent.agent.trace.AgentTraceContextKeys;
+import com.nageoffer.ai.ragent.agent.trace.CollectingSpanExporter;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.tool.ToolCallParam;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -312,6 +324,46 @@ class MemoryFlushToolTest {
 
         assertThat(text).contains("- 删除：用户住在上海", "- 删除：用户喜欢红色", "- 新增：用户住在南京",
                 "判定说明：清空之前的记忆，只留下常驻南京");
+    }
+
+    /**
+     * 记忆 Judge 的 generation 要挂在工具 span 下，flusher 在 boundedElastic 线程上读到的当前 span 必须就是它
+     */
+    @Test
+    void shouldExposeToolSpanToFlusherOnWorkerThread() {
+        GlobalOpenTelemetry.resetForTest();
+        List<SpanData> exported = Collections.synchronizedList(new ArrayList<>());
+        SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(SimpleSpanProcessor.create(new CollectingSpanExporter(exported)))
+                .build();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
+        try {
+            AtomicReference<String> seenSpanId = new AtomicReference<>();
+            when(memoryFlusher.flush(USER_ID, REQUEST_ID)).thenAnswer(invocation -> {
+                seenSpanId.set(Span.current().getSpanContext().getSpanId());
+                return AgentMemoryOutcome.of(Status.COMMITTED);
+            });
+            when(memoryFlusher.reloadSnapshot(USER_ID)).thenReturn(AgentMemorySnapshot.empty());
+            RuntimeContext runtimeContext = newRuntimeContext();
+            runtimeContext.put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY,
+                    new AgentToolExecutionFacts("run-1", Clock.systemUTC()));
+
+            Span batch = tracerProvider.get("test").spanBuilder("tool_batch").startSpan();
+            try (Scope ignored = batch.makeCurrent()) {
+                call(runtimeContext);
+            } finally {
+                batch.end();
+            }
+
+            SpanData toolSpan = exported.stream()
+                    .filter(data -> ("execute_tool " + MemoryFlushTool.TOOL_NAME).equals(data.getName()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(seenSpanId.get()).isEqualTo(toolSpan.getSpanId());
+        } finally {
+            tracerProvider.close();
+            GlobalOpenTelemetry.resetForTest();
+        }
     }
 
     private RuntimeContext newRuntimeContext() {

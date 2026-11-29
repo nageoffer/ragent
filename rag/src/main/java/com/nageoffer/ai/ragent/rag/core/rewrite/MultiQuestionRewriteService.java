@@ -99,6 +99,7 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
                 改写结果：{}
                 子问题：{}
                 """, originalQuestion, normalizedQuestion, result.rewrittenQuestion(), result.subQuestions());
+        KnowledgeSearchSpans.rewrite(result, result == fallback);
         return result;
     }
 

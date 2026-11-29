@@ -125,6 +125,7 @@ class AgentTraceScenarioTest {
         GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingSpanExporter(exported)).build())
                 .build();
         GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());

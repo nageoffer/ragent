@@ -24,16 +24,18 @@ import com.nageoffer.ai.ragent.rag.dto.IntentCandidate;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
 import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.HashMap;
 import java.util.concurrent.Executor;
+import java.util.stream.IntStream;
 
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.INTENT_MIN_SCORE;
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.MAX_INTENT_COUNT;
@@ -52,11 +54,18 @@ public class IntentResolver {
         List<String> subQuestions = CollUtil.isNotEmpty(rewriteResult.subQuestions())
                 ? rewriteResult.subQuestions()
                 : List.of(rewriteResult.rewrittenQuestion());
-        List<CompletableFuture<SubQuestionIntent>> tasks = subQuestions.stream()
-                .map(q -> CompletableFuture.supplyAsync(
+        // 每道题一个节点：分类失败的标记、模型调用与识别结果都落在这道题自己身上，并行时也分得清
+        List<CompletableFuture<SubQuestionIntent>> tasks = IntStream.range(0, subQuestions.size())
+                .mapToObj(index -> CompletableFuture.supplyAsync(
                         () -> {
+                            String q = subQuestions.get(index);
                             try {
-                                return new SubQuestionIntent(q, classifyIntents(q));
+                                return new SubQuestionIntent(q, KnowledgeSearchSpans.trace("classify #" + (index + 1), () -> {
+                                    KnowledgeSearchSpans.input(() -> q);
+                                    List<NodeScore> retained = classifyIntents(q);
+                                    KnowledgeSearchSpans.output(() -> KnowledgeSearchSpans.intents(retained));
+                                    return retained;
+                                }));
                             } catch (Exception e) {
                                 log.error("子问题意图分类失败，降级为空意图，question：{}", q, e);
                                 return new SubQuestionIntent(q, List.of());
@@ -91,8 +100,9 @@ public class IntentResolver {
                 .filter(ns -> ns.getScore() >= INTENT_MIN_SCORE)
                 .limit(MAX_INTENT_COUNT)
                 .toList();
-        log.info("用户问题：{}\n意图识别树如下所示：{}\n",
+        log.info("用户问题：{}，保留节点数：{}，意图节点明细：\n{}",
                 question,
+                retained.size(),
                 JSONUtil.toJsonPrettyStr(
                         retained.stream().map(ns -> MapBuilder.<String, Object>create(true)
                                 .put("id", ns.getNode().getId())

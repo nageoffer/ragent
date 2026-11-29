@@ -101,8 +101,10 @@ public class RerankPostProcessor implements SearchResultPostProcessor {
 
         List<RetrievedChunk> reranked = KnowledgeSearchSpans.trace("rerank", () -> {
             KnowledgeSearchSpans.count(KnowledgeSearchSpans.INPUT_COUNT, input.size());
+            KnowledgeSearchSpans.input(() -> KnowledgeSearchSpans.chunks(input, RetrievedChunk::getScore));
             List<RetrievedChunk> hits = rerankService.rerank(question, input, topN);
             KnowledgeSearchSpans.count(KnowledgeSearchSpans.CHUNK_COUNT, hits.size());
+            KnowledgeSearchSpans.output(() -> KnowledgeSearchSpans.chunks(hits, RetrievedChunk::getRerankScore));
             return hits;
         });
         List<RetrievedChunk> result = new ArrayList<>(reranked.size());

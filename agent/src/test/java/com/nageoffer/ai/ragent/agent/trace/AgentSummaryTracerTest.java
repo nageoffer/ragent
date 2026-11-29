@@ -17,9 +17,14 @@
 
 package com.nageoffer.ai.ragent.agent.trace;
 
+import com.nageoffer.ai.ragent.agent.config.ProductionModels;
+import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.ChatUsage;
+import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.trace.Span;
@@ -34,10 +39,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,6 +70,7 @@ class AgentSummaryTracerTest {
         GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
@@ -86,6 +96,7 @@ class AgentSummaryTracerTest {
         assertThat(summary.getParentSpanId()).isEqualTo(root.getSpanContext().getSpanId());
         assertThat(summary.getAttributes().get(AgentTraceAttributes.OBSERVATION_TYPE))
                 .isEqualTo(AgentTraceAttributes.TYPE_GENERATION);
+        assertThat(summary.getAttributes().get(RagentAttributes.GENERATION_PURPOSE)).isEqualTo("context_compaction");
         assertThat(summary.getAttributes().get(GenAiAttributes.REQUEST_MODEL)).isEqualTo(MODEL);
         assertThat(summary.getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo("c-2002");
         assertThat(summary.getAttributes().get(AgentTraceAttributes.USER_ID)).isEqualTo("u-1001");
@@ -125,9 +136,48 @@ class AgentSummaryTracerTest {
         assertThat(summary.getAttributes().get(AgentTraceAttributes.USAGE_DETAILS)).isNull();
     }
 
+    /**
+     * Anthropic 的缓存写入量在响应元数据里，摘要与 Judge 不经追踪层的接收器，只能从这里读
+     */
+    @Test
+    void shouldRecordCacheWriteFromAnthropicMetadata() {
+        Span root = bindRoot();
+        ChatResponse response = ChatResponse.builder()
+                .usage(ChatUsage.builder().inputTokens(2907).outputTokens(3).cachedTokens(0).build())
+                .metadata(Map.of(AnthropicMessagesChatModel.METADATA_CACHE_WRITE_TOKENS, 2896))
+                .build();
+
+        AgentSummaryTracer.trace(ctx, chatModel(), () -> List.of(response));
+        root.end();
+
+        assertThat(summarySpan().getAttributes().get(AgentTraceAttributes.USAGE_DETAILS)).isEqualTo(
+                "{\"input\":11,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":2896,\"output\":3,\"total\":2910}");
+    }
+
+    /**
+     * OpenAI 兼容非流式的缓存写入量只在原始响应里，回放 ZenMux GPT 的真实回包
+     * 接收器要靠调度钩子带到模型线程，钩子按生产方式由官方中间件构造时注册
+     */
+    @Test
+    void shouldRecordCacheWriteFromOpenAiCompatibleNonStreamResponse() throws IOException {
+        new RagentOtelTracingMiddleware(tracerProvider.get(AgentTracingConfiguration.INSTRUMENTATION_SCOPE));
+        Model model = ProductionModels.zenmux("openai/gpt-6.1-sol", new ProductionModels.Gateway()
+                .thenBody(resource("openai-compatible/zenmux-gpt-cache-write-nonstream.json")));
+        List<Msg> messages = List.of(Msg.builder().role(MsgRole.USER).textContent("问题").build());
+        Span root = bindRoot();
+
+        AgentSummaryTracer.trace(ctx, model, () -> model.stream(messages, null,
+                GenerateOptions.builder().stream(false).build()).collectList().block());
+        root.end();
+
+        assertThat(summarySpan().getAttributes().get(AgentTraceAttributes.USAGE_DETAILS)).isEqualTo(
+                "{\"input\":3,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":3856,\"output\":32,\"total\":3891}");
+    }
+
     private Span bindRoot() {
         Span root = GlobalOpenTelemetry.getTracer(AgentTracingConfiguration.INSTRUMENTATION_SCOPE)
                 .spanBuilder("invoke_agent").startSpan();
+        AgentRunTracer.writeIdentity(root, ctx);
         AgentRunTracer.bindRoot(ctx, root);
         return root;
     }
@@ -135,6 +185,13 @@ class AgentSummaryTracerTest {
     private SpanData summarySpan() {
         return exported.stream().filter(span -> span.getName().equals("context_compaction"))
                 .findFirst().orElseThrow();
+    }
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = AgentSummaryTracerTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertThat(in).as("测试资源 %s", path).isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private static Model chatModel() {

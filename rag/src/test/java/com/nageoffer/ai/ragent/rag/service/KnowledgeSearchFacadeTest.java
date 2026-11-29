@@ -19,6 +19,8 @@ package com.nageoffer.ai.ragent.rag.service;
 
 import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
+import com.nageoffer.ai.ragent.infra.enums.ModelCapability;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.SearchChannelProperties;
 import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
@@ -31,10 +33,24 @@ import com.nageoffer.ai.ragent.rag.core.rewrite.QueryRewriteService;
 import com.nageoffer.ai.ragent.rag.core.rewrite.RewriteResult;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -169,6 +185,71 @@ class KnowledgeSearchFacadeTest {
         assertTrue(result.contains("<rules>\n[手机服务 > 数据安全] 先说要不要备份\n[账户服务 > 数据安全] 先确认账号归属\n</rules>"),
                 result);
         assertFalse(result.contains("以旧换新"), result);
+    }
+
+    /**
+     * 三个阶段里的 chat 请求要带上各自的用途，infra-ai 只认上下文里声明的，漏声明就记成 unknown，成本归不了类
+     */
+    @Test
+    void declaresGenerationPurposeForEachStage() {
+        GlobalOpenTelemetry.resetForTest();
+        List<SpanData> exported = Collections.synchronizedList(new ArrayList<>());
+        SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(SimpleSpanProcessor.create(new SpanExporter() {
+                    @Override
+                    public CompletableResultCode export(Collection<SpanData> spans) {
+                        exported.addAll(spans);
+                        return CompletableResultCode.ofSuccess();
+                    }
+
+                    @Override
+                    public CompletableResultCode flush() {
+                        return CompletableResultCode.ofSuccess();
+                    }
+
+                    @Override
+                    public CompletableResultCode shutdown() {
+                        return CompletableResultCode.ofSuccess();
+                    }
+                }))
+                .build();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
+        try {
+            stubRetrievalHit();
+            when(queryRewriteService.rewriteWithSplit(anyString(), anyList())).thenAnswer(invocation ->
+                    chatUnder("rewrite", new RewriteResult(QUESTION, List.of(QUESTION))));
+            when(intentResolver.resolve(any(RewriteResult.class))).thenAnswer(invocation ->
+                    chatUnder("intent", List.of(new SubQuestionIntent(QUESTION, List.of()))));
+            KnowledgeSearchFacade facade = facade();
+            when(guidanceService.detectAmbiguity(anyString(), anyList())).thenAnswer(invocation ->
+                    chatUnder("guidance", GuidanceDecision.none()));
+            Span tool = tracerProvider.get("test").spanBuilder("execute_tool search_knowledge").startSpan();
+            try (Scope ignored = tool.makeCurrent()) {
+                facade.search(QUESTION);
+            } finally {
+                tool.end();
+            }
+
+            Map<String, String> purposes = new HashMap<>();
+            exported.stream().filter(span -> span.getName().startsWith("chat "))
+                    .forEach(span -> purposes.put(span.getName(), span.getAttributes().get(ModelGenerationSpans.PURPOSE)));
+            assertEquals(Map.of("chat rewrite", "query_rewrite", "chat intent", "intent_classify",
+                    "chat guidance", "ambiguity_check"), purposes);
+            // 节点名是 Langfuse 里按阶段查的入口，每次模型调用挂在它所在阶段的节点下
+            Map<String, String> parents = new HashMap<>();
+            exported.stream().filter(span -> span.getName().startsWith("chat ")).forEach(chat -> parents.put(chat.getName(),
+                    exported.stream().filter(span -> span.getSpanId().equals(chat.getParentSpanId()))
+                            .map(SpanData::getName).findFirst().orElse(null)));
+            assertEquals(Map.of("chat rewrite", "query_rewrite", "chat intent", "intent_resolve",
+                    "chat guidance", "guidance"), parents);
+        } finally {
+            tracerProvider.close();
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    private static <T> T chatUnder(String model, T result) {
+        return ModelGenerationSpans.trace(ModelCapability.CHAT, "bailian", model, () -> result);
     }
 
     private KnowledgeSearchFacade facade() {

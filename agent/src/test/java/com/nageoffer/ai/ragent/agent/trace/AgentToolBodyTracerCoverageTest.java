@@ -101,6 +101,7 @@ class AgentToolBodyTracerCoverageTest {
         GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());

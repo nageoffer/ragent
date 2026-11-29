@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.agent.trace;
 
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import io.opentelemetry.api.common.AttributeKey;
 
 /**
@@ -104,7 +105,23 @@ public final class RagentAttributes {
      */
     public static final AttributeKey<String> CONTRACT_VERSION = AttributeKey.stringKey("ragent.contract.version");
 
-    public static final String CONTRACT_VERSION_VALUE = "2";
+    public static final String CONTRACT_VERSION_VALUE = "3";
+
+    /**
+     * 模型调用的用途，每条 generation 都写，下游按它归类成本；rag 与 infra-ai 那几类的取值在 {@link ModelGenerationSpans}
+     */
+    public static final AttributeKey<String> GENERATION_PURPOSE = ModelGenerationSpans.PURPOSE;
+
+    public static final String PURPOSE_MAIN = "main";
+
+    /**
+     * 到达迭代上限后的收尾总结，不属于任何一轮，不写轮次序号
+     */
+    public static final String PURPOSE_FINAL_ANSWER = "final_answer";
+
+    public static final String PURPOSE_CONTEXT_COMPACTION = "context_compaction";
+    public static final String PURPOSE_MEMORY_JUDGE_FLUSH = "memory_judge_flush";
+    public static final String PURPOSE_MEMORY_JUDGE_BACKGROUND = "memory_judge_background";
 
     /**
      * 批次号，与 PG 块、SSE 帧里的 batchId 是同一个值，由 AgentToolExecutionFacts 独家生成

@@ -18,8 +18,12 @@
 package com.nageoffer.ai.ragent.agent.trace;
 
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.ReadableSpan;
@@ -158,6 +162,18 @@ class AgentTracingConfigurationTest {
                     assertThat(resource).isNotNull();
                     assertThat(resource.getAttribute(SERVICE_NAME)).isEqualTo("ragent-test-service");
                     assertThat(resource.getAttribute(SERVICE_VERSION)).isEqualTo("9.9.9-audit");
+                    // rag 与 infra-ai 的节点不写身份，全靠装配进来的这个处理器从父节点抄
+                    Span parent = sdk.getSdkTracerProvider().get("probe").spanBuilder("invoke_agent")
+                            .setAttribute(AgentTraceAttributes.SESSION_ID, "c-2002").startSpan();
+                    Span child = sdk.getSdkTracerProvider().get("probe").spanBuilder("query_rewrite")
+                            .setParent(Context.root().with(parent)).startSpan();
+                    assertThat(((ReadableSpan) child).getAttribute(AgentTraceAttributes.SESSION_ID)).isEqualTo("c-2002");
+                    // rag 阶段跟着 capture-content 采内容，开关由这里推过去
+                    try (Scope ignored = child.makeCurrent()) {
+                        KnowledgeSearchSpans.output(() -> "换货期限");
+                    }
+                    assertThat(((ReadableSpan) child).getAttribute(AgentTraceAttributes.OBSERVATION_OUTPUT))
+                            .isEqualTo("\"换货期限\"");
                 });
         // 全局位置由容器关闭时的 close 释放不掉，留给下一条用例会撞上「已被占用」
         GlobalOpenTelemetry.resetForTest();

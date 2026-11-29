@@ -21,6 +21,7 @@ import com.nageoffer.ai.ragent.rag.config.SearchChannelProperties;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScoreFilters;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -57,12 +58,12 @@ public class RetrievalScopeResolver {
 
         if (kbIntents.isEmpty()) {
             log.info("未识别出有效 KB 意图，检索走全局作用域");
-            return RetrievalScope.global(topScore, activeCollections);
+            return traced(subIntent, "no_qualified_intent", kbIntents, RetrievalScope.global(topScore, activeCollections));
         }
         double threshold = properties.getScope().getConfidenceThreshold();
         if (topScore < threshold) {
             log.info("KB 意图置信度过低（{} < {}），检索走全局作用域", topScore, threshold);
-            return RetrievalScope.global(topScore, activeCollections);
+            return traced(subIntent, "below_threshold", kbIntents, RetrievalScope.global(topScore, activeCollections));
         }
 
         Set<String> bound = new LinkedHashSet<>(NodeScoreFilters.kbCollections(kbIntents));
@@ -72,7 +73,7 @@ public class RetrievalScopeResolver {
         targets.retainAll(activeCollections);
         if (targets.isEmpty()) {
             log.warn("KB 意图绑定的知识库均已失效（{}），检索退化为全局作用域", bound);
-            return RetrievalScope.global(topScore, activeCollections);
+            return traced(subIntent, "collections_inactive", kbIntents, RetrievalScope.global(topScore, activeCollections));
         }
         if (targets.size() < bound.size()) {
             bound.removeAll(targets);
@@ -82,7 +83,15 @@ public class RetrievalScopeResolver {
                 .filter(collection -> !targets.contains(collection))
                 .toList();
         log.info("KB 意图置信度充足（{}），检索收窄到 {} 个命中库，补充范围 {} 个库", topScore, targets.size(), supplement.size());
-        return new RetrievalScope(true, topScore, kbIntents, List.copyOf(targets), supplement);
+        return traced(subIntent, "confident", kbIntents,
+                new RetrievalScope(true, topScore, kbIntents, List.copyOf(targets), supplement));
+    }
+
+    private RetrievalScope traced(SubQuestionIntent subIntent, String reason, List<NodeScore> kbIntents,
+                                  RetrievalScope scope) {
+        KnowledgeSearchSpans.scope(subIntent.subQuestion(), reason, kbIntents,
+                properties.getScope().getConfidenceThreshold(), scope);
+        return scope;
     }
 
     /**

@@ -30,6 +30,7 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.transport.HttpTransportException;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.Toolkit;
@@ -39,6 +40,8 @@ import io.agentscope.extensions.model.openai.compat.deepseek.DeepSeekFormatter;
 import io.agentscope.extensions.model.openai.compat.kimi.KimiFormatter;
 import io.agentscope.extensions.model.openai.formatter.OpenAIChatFormatter;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
@@ -151,6 +154,30 @@ class AgentEngineConfigurationTest {
 
         assertThat(gateway.requests).hasSize(2);
         assertThat(gateway.lastRequest()).doesNotContain("google-gemini-v1");
+    }
+
+    /**
+     * agent.max-retries 是含首次的总次数：配 1 时遇到可重试的 503 也只发一次，配 2 才会再发一次
+     * 每次 HTTP 只对应一条 chat generation，靠的就是这里不重试
+     */
+    @Test
+    void shouldSendOneRequestOnRetryableErrorWhenMaxRetriesIsOne() {
+        assertThat(requestsOnRetryableError(1)).isEqualTo(1);
+        assertThat(requestsOnRetryableError(2)).isEqualTo(2);
+    }
+
+    private static int requestsOnRetryableError(int maxRetries) {
+        ProductionModels.Gateway gateway = new ProductionModels.Gateway();
+        for (int i = 0; i < maxRetries; i++) {
+            gateway.thenStream(Flux.error(new HttpTransportException("Service Unavailable", 503, "")));
+        }
+        ReActAgent.builder().name("RagentAI").sysPrompt("你是售后客服")
+                .model(ProductionModels.deepseek(gateway)).maxIters(3).maxRetries(maxRetries)
+                .stateStore(new InMemoryAgentStateStore()).build()
+                .call("AirPods Pro 左耳没声音", RuntimeContext.builder().userId("u-1").sessionId("c-1").build())
+                .onErrorResume(e -> Mono.empty())
+                .block(Duration.ofSeconds(30));
+        return gateway.requests.size();
     }
 
     @Test

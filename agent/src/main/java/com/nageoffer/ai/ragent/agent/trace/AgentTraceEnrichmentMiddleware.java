@@ -20,8 +20,8 @@ package com.nageoffer.ai.ragent.agent.trace;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.agent.enums.AgentToolStatus;
 import com.nageoffer.ai.ragent.agent.memory.AgentContextChars;
-import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolExecutionFacts;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -47,10 +47,7 @@ import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.core.middleware.ModelCallInput;
 import io.agentscope.core.middleware.ReasoningInput;
-import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.ChatUsage;
-import io.agentscope.core.model.GenerateOptions;
-import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.StatusCode;
@@ -130,7 +127,7 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
             // 轮数由 onReasoning 逐轮回写，不留到终止回调：取消信号自外向内传，外层先 end span 会把补写吞掉
             AgentRunTracer.bindRoot(ctx, span);
             if (RagentAttributes.RUN_KIND_ASK.equals(runKind) && inputReview != null) {
-                traceInputReview(span, ctx, inputReview);
+                traceInputReview(span, inputReview);
             }
 
             RootOutput output = new RootOutput(span);
@@ -167,14 +164,13 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
     /**
      * 入口审核跑在 Agent 启动之前，这里按它真实的起止时刻补成根节点的子节点，所以它排在根节点开始之前
      */
-    private void traceInputReview(Span root, RuntimeContext ctx, AgentInputReviewContext.InputReview review) {
+    private void traceInputReview(Span root, AgentInputReviewContext.InputReview review) {
         Span span = tracer.spanBuilder(INPUT_GUARD_SPAN)
                 .setParent(Context.root().with(root))
                 .setStartTimestamp(review.startedAt())
                 .startSpan();
         span.setAttribute(AgentTraceAttributes.OBSERVATION_TYPE, AgentTraceAttributes.TYPE_GUARDRAIL);
         span.setAttribute(RagentAttributes.INPUT_GUARD_TYPE, inputGuardType.name().toLowerCase(Locale.ROOT));
-        AgentRunTracer.writeIdentity(span, ctx);
         span.end(review.endedAt());
     }
 
@@ -202,7 +198,6 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
                 span.setAttribute(RagentAttributes.REACT_ROUND_INDEX, round);
                 span.setAttribute(RagentAttributes.CONTEXT_MESSAGE_COUNT, input.messages().size());
                 span.setAttribute(RagentAttributes.CONTEXT_CHARS, AgentContextChars.total(input.messages()));
-                AgentRunTracer.writeIdentity(span, ctx);
                 // 轮数每轮覆写一次，后写覆盖前写，中断在任何一轮都留得下当时的真实轮数
                 // 工具定义只在首轮写，逐轮重复几十份 schema 没有意义，序列化也只在这个分支里发生
                 AgentRunTracer.writeRootAttribute(ctx, root -> {
@@ -252,8 +247,13 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
             span.setAttribute(GenAiAttributes.REQUEST_STREAM, true);
             // 遮蔽生效之后的名单，能直接看出技能遮蔽有没有在干活
             span.setAttribute(RagentAttributes.TOOLS_VISIBLE, toolNames(input.tools()));
-            AgentRunTracer.writeIdentity(span, ctx);
-            AgentRunTracer.writeRoundIndex(span, ctx);
+            // 迭代上限收尾不经 onReasoning，框架也不给它传工具定义，只能凭这一点认出来
+            if (input.tools() == null) {
+                span.setAttribute(RagentAttributes.GENERATION_PURPOSE, RagentAttributes.PURPOSE_FINAL_ANSWER);
+            } else {
+                span.setAttribute(RagentAttributes.GENERATION_PURPOSE, RagentAttributes.PURPOSE_MAIN);
+                AgentRunTracer.writeRoundIndex(span, ctx);
+            }
 
             StringBuilder text = new StringBuilder();
             StringBuilder thinking = new StringBuilder();
@@ -263,12 +263,10 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
             AtomicBoolean firstDelta = new AtomicBoolean();
             Runnable writeOutput = () -> span.setAttribute(AgentTraceAttributes.OBSERVATION_OUTPUT,
                     serializer.modelOutput(text, thinking, toolCalls));
-            // 缓存写入量只在响应元数据里，事件流带不出来；包一层模型截下它，跟着本次调用走
+            // 缓存写入量事件流带不出来，放个接收器让模型适配层收尾时写回，跟着本次调用走
             AtomicReference<Integer> cacheWrite = new AtomicReference<>();
-            ModelCallInput tapped = input.model() instanceof AnthropicMessagesChatModel model
-                    ? new ModelCallInput(input.messages(), input.tools(), input.options(), new CacheWriteTap(model, cacheWrite))
-                    : input;
-            return next.apply(tapped)
+            return next.apply(input)
+                    .contextWrite(reactorCtx -> reactorCtx.put(AgentTraceContextKeys.CACHE_WRITE_SINK, cacheWrite))
                     .doOnNext(event -> {
                         if (event instanceof TextBlockDeltaEvent delta) {
                             markCompletionStart(span, firstDelta);
@@ -304,7 +302,6 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
             if (!batchSpan.getSpanContext().isValid()) {
                 return next.apply(input);
             }
-            AgentRunTracer.writeIdentity(batchSpan, ctx);
             // 本批属于刚推理完的那一轮，此刻计数器停在该轮序号上
             // 确认续跑时本次调用先执行工具后推理，计数器还停在 0，属性整个不写：这批本就不属于本次运行的任何一轮
             AgentRunTracer.writeRoundIndex(batchSpan, ctx);
@@ -402,8 +399,8 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
             return;
         }
         // gen_ai.usage.* 官方已写两项，但 cachedTokens 没有对应的通用属性，这里补一份完整的
-        span.setAttribute(AgentTraceAttributes.USAGE_DETAILS, serializer.usageDetails(usage.getInputTokens(),
-                usage.getOutputTokens(), usage.getCachedTokens(), cacheWrite, usage.getTotalTokens()));
+        ModelGenerationSpans.writeUsage(span, usage.getInputTokens(), usage.getOutputTokens(), usage.getCachedTokens(),
+                cacheWrite, usage.getTotalTokens());
     }
 
     /**
@@ -728,33 +725,6 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
 
         private static String callKey(String toolCallId) {
             return StrUtil.blankToDefault(toolCallId, FALLBACK_CALL_KEY);
-        }
-    }
-
-    /**
-     * 只截缓存写入量，其余原样转给被包的模型
-     */
-    private record CacheWriteTap(Model delegate, AtomicReference<Integer> sink) implements Model {
-
-        @Override
-        public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
-            return delegate.stream(messages, tools, options).doOnNext(response -> {
-                Object tokens = response.getMetadata() == null ? null
-                        : response.getMetadata().get(AnthropicMessagesChatModel.METADATA_CACHE_WRITE_TOKENS);
-                if (tokens instanceof Integer value) {
-                    sink.set(value);
-                }
-            });
-        }
-
-        @Override
-        public String getModelName() {
-            return delegate.getModelName();
-        }
-
-        @Override
-        public int getContextWindowSize() {
-            return delegate.getContextWindowSize();
         }
     }
 }

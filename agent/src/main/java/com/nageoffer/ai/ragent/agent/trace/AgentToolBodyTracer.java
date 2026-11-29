@@ -142,8 +142,6 @@ public final class AgentToolBodyTracer {
             span.setAttribute(GenAiAttributes.TOOL_DESCRIPTION, tool.getDescription());
         }
         span.setAttribute(RagentAttributes.TOOL_SPAN_SCOPE, RagentAttributes.SPAN_SCOPE_BODY);
-        // 与根、轮次、批同一组身份键：追踪后端不替子节点继承父节点的用户与会话，漏写这里就查不到 TOOL
-        AgentRunTracer.writeIdentity(span, runtimeContext);
         // 工具体挂在批下、批与推理是兄弟，按轮聚合工具耗时只能靠这把键
         AgentRunTracer.writeRoundIndex(span, runtimeContext);
         ToolFact fact = facts.toolFact(toolCallId);

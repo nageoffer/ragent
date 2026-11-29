@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.nageoffer.ai.ragent.agent.trace.AgentTraceContextKeys;
 import io.agentscope.core.agent.AgentBase;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ContentBlock;
@@ -60,6 +61,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -154,7 +156,8 @@ public class AnthropicMessagesChatModel extends ChatModelBase {
         // 主循环经 Agent 调用时上下文里有会话，日志才对得上是哪次对话；摘要器与 Judge 直接调用，取不到就留空
         Flux<ChatResponse> responses = Flux.deferContextual(view -> {
             RuntimeContext context = view.getOrDefault(AgentBase.RUNTIME_CONTEXT_KEY, null);
-            ResponseState state = new ResponseState(start, context == null ? null : context.getSessionId());
+            ResponseState state = new ResponseState(start, context == null ? null : context.getSessionId(),
+                    view.getOrDefault(AgentTraceContextKeys.CACHE_WRITE_SINK, null));
             return stream
                     ? transport.stream(built).concatMapIterable(state::accept).concatWith(Flux.defer(state::ensureStopped))
                     : Flux.just(state.fromMessage(execute(built)));
@@ -326,6 +329,7 @@ public class AnthropicMessagesChatModel extends ChatModelBase {
 
         private final Instant start;
         private final String sessionId;
+        private final AtomicReference<Integer> cacheWriteSink;
         private JsonNode inputTransformations;
         private final List<Map<String, Object>> thinkingBlocks = new ArrayList<>();
         /**
@@ -342,9 +346,10 @@ public class AnthropicMessagesChatModel extends ChatModelBase {
         private int cacheWriteTokens;
         private int outputTokens;
 
-        private ResponseState(Instant start, String sessionId) {
+        private ResponseState(Instant start, String sessionId, AtomicReference<Integer> cacheWriteSink) {
             this.start = start;
             this.sessionId = sessionId;
+            this.cacheWriteSink = cacheWriteSink;
         }
 
         List<ChatResponse> accept(String data) {
@@ -568,6 +573,10 @@ public class AnthropicMessagesChatModel extends ChatModelBase {
          */
         private ChatResponse finish(List<ContentBlock> content) {
             logTransformations();
+            // 主循环的流式调用由追踪层放接收器；摘要与 Judge 不放，它们从下面的元数据读
+            if (cacheWriteSink != null) {
+                cacheWriteSink.set(cacheWriteTokens);
+            }
             ChatUsage usage = ChatUsage.builder()
                     .inputTokens(inputTokens + cacheReadTokens + cacheWriteTokens)
                     .outputTokens(outputTokens)

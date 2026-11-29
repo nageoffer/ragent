@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.agent.trace;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.nageoffer.ai.ragent.agent.config.ProductionModels;
 import com.nageoffer.ai.ragent.agent.enums.AgentToolStatus;
 import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolBatchMiddleware;
@@ -55,6 +56,7 @@ import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.ModelCallInput;
 import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.ChatUsage;
+import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.model.transport.HttpRequest;
 import io.agentscope.core.model.transport.HttpResponse;
@@ -75,6 +77,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -145,6 +150,7 @@ class AgentTraceEnrichmentMiddlewareTest {
         AgentInputReviewContext.take();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         tracer = tracerProvider.get("test");
@@ -250,6 +256,93 @@ class AgentTraceEnrichmentMiddlewareTest {
     }
 
     /**
+     * OpenAI 兼容接入的缓存写入量在 prompt_tokens_details.cache_write_tokens，SDK 的用量对象不映射它
+     * 用量分片取自 ZenMux GPT 与 Kimi 的真实回包，两家都单独标了写入价，漏了它写缓存那一笔按普通输入价少算
+     */
+    @Test
+    void shouldRecordCacheWriteForOpenAiCompatibleProviders() throws IOException {
+        Map<String, String> samples = Map.of(
+                "openai-compatible/zenmux-gpt-cache-write-usage-chunk.json",
+                "{\"input\":3,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":3290,\"output\":62,\"total\":3355}",
+                "openai-compatible/kimi-cache-write-usage-chunk.json",
+                "{\"input\":127,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":2560,\"output\":64,\"total\":2751}",
+                "openai-compatible/kimi-cache-hit-usage-chunk.json",
+                "{\"input\":127,\"input_cached_tokens\":2560,\"cache_creation_input_tokens\":0,\"output\":64,\"total\":2751}");
+        for (Map.Entry<String, String> sample : samples.entrySet()) {
+            exported.clear();
+            RuntimeContext ctx = askContext();
+            List<Msg> msgs = List.of(new UserMessage("问题"));
+            Model model = ProductionModels.zenmux("openai/gpt-6.1-sol", new ProductionModels.Gateway().thenStream(List.of(
+                    "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"好\"},"
+                            + "\"finish_reason\":null}]}",
+                    "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                    resource(sample.getKey()))));
+
+            Span root = startRoot();
+            underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), childSpan("chat",
+                    () -> middleware.onModelCall(null, ctx, new ModelCallInput(msgs, List.of(), null, model),
+                            call -> call.model().stream(call.messages(), call.tools(), call.options())
+                                    .filter(response -> response.getUsage() != null)
+                                    .last()
+                                    .flatMapMany(last -> Flux.just(new ModelCallEndEvent("r1", last.getUsage()))))))).blockLast();
+            root.end();
+
+            assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                    .as(sample.getKey()).isEqualTo(sample.getValue());
+        }
+    }
+
+    /**
+     * DeepSeek 只有命中与未命中两档价，不报写入量；缺这个键表示未知，不能补 0
+     */
+    @Test
+    void shouldNotInventCacheWriteWhenProviderDoesNotReportIt() {
+        RuntimeContext ctx = askContext();
+        List<Msg> msgs = List.of(new UserMessage("问题"));
+        Model model = ProductionModels.deepseek(new ProductionModels.Gateway().thenStream(List.of(
+                "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"好\"},"
+                        + "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2831,\"completion_tokens\":64,"
+                        + "\"total_tokens\":2895,\"prompt_tokens_details\":{\"cached_tokens\":2688},"
+                        + "\"prompt_cache_hit_tokens\":2688,\"prompt_cache_miss_tokens\":143}}")));
+
+        Span root = startRoot();
+        underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), childSpan("chat",
+                () -> middleware.onModelCall(null, ctx, new ModelCallInput(msgs, List.of(), null, model),
+                        call -> call.model().stream(call.messages(), call.tools(), call.options())
+                                .filter(response -> response.getUsage() != null)
+                                .last()
+                                .flatMapMany(last -> Flux.just(new ModelCallEndEvent("r1", last.getUsage()))))))).blockLast();
+        root.end();
+
+        assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                .isEqualTo("{\"input\":143,\"input_cached_tokens\":2688,\"output\":64,\"total\":2895}");
+    }
+
+    /**
+     * 主推理每次都带工具定义；迭代上限收尾框架传 null，不进 onReasoning，不属于任何一轮
+     */
+    @Test
+    void shouldMarkPurposeAndLeaveRoundIndexOffFinalAnswer() {
+        RuntimeContext ctx = askContext();
+        List<Msg> msgs = List.of(new UserMessage("问题"));
+
+        Span root = startRoot();
+        underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), modelCall(ctx, msgs, Flux.empty()))
+                .concatWith(childSpan("chat", () -> middleware.onModelCall(null, ctx,
+                        new ModelCallInput(msgs, null, null, null), call -> Flux.empty())))).blockLast();
+        root.end();
+
+        List<SpanData> chats = exported.stream().filter(span -> span.getName().equals("chat")).toList();
+        assertThat(chats).hasSize(2);
+        assertThat(chats).extracting(span -> span.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                .containsExactlyInAnyOrder(RagentAttributes.PURPOSE_MAIN, RagentAttributes.PURPOSE_FINAL_ANSWER);
+        chats.forEach(chat -> assertThat(chat.getAttributes().get(RagentAttributes.REACT_ROUND_INDEX))
+                .as(chat.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                .isEqualTo(RagentAttributes.PURPOSE_MAIN.equals(chat.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                        ? 1L : null));
+    }
+
+    /**
      * 轮次号贯穿三类节点：推理与工具在树上是兄弟，同一轮只能靠这把键认出来
      */
     @Test
@@ -321,6 +414,7 @@ class AgentTraceEnrichmentMiddlewareTest {
 
     /**
      * 会话身份只有 langfuse.session.id 一把键，且必须落在每个 span 上，否则 observation 级过滤会漏
+     * 只有根是本中间件写的，其余靠身份处理器从父节点抄
      */
     @Test
     void shouldWriteSessionIdOnEverySpan() {
@@ -347,8 +441,9 @@ class AgentTraceEnrichmentMiddlewareTest {
         assertThat(root.getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
         assertThat(root.getAttributes().get(RagentAttributes.REPLY_TO_MESSAGE_ID)).isEqualTo(REPLY_TO_MESSAGE_ID);
         assertThat(root.getAttributes().get(RagentAttributes.CONFIRM_MESSAGE_ID)).isNull();
-        // 只写根 span 会让 observation 级的过滤与聚合失准
+        // 子节点由身份处理器从父节点抄，只写根 span 会让 observation 级的过滤与聚合失准
         assertThat(span("reasoning").getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
+        assertThat(span("reasoning").getAttributes().get(RagentAttributes.REPLY_TO_MESSAGE_ID)).isEqualTo(REPLY_TO_MESSAGE_ID);
         assertThat(span(ROOT_SPAN).getAttributes().get(AgentTraceAttributes.USER_ID)).isEqualTo(USER_ID);
         assertThat(span(ROOT_SPAN).getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo(CONVERSATION_ID);
     }
@@ -1007,6 +1102,13 @@ class AgentTraceEnrichmentMiddlewareTest {
         JSONObject output = JSONUtil.parseObj(
                 span("chat").getAttributes().get(AgentTraceAttributes.OBSERVATION_OUTPUT));
         return output.getJSONArray("tool_calls");
+    }
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = AgentTraceEnrichmentMiddlewareTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertThat(in).as("测试资源 %s", path).isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
+        }
     }
 
     private Span startRoot() {
