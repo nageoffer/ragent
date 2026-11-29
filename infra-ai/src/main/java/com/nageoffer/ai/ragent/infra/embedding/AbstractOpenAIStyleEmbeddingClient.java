@@ -30,6 +30,7 @@ import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
 import com.nageoffer.ai.ragent.infra.http.UpstreamError;
 import com.nageoffer.ai.ragent.infra.model.ModelTarget;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -114,6 +115,10 @@ public abstract class AbstractOpenAIStyleEmbeddingClient implements EmbeddingCli
      * 构建请求、发送 HTTP、解析 OpenAI 格式响应
      */
     protected List<List<Float>> doEmbed(List<String> texts, ModelTarget target) {
+        return ModelGenerationSpans.trace(ModelCapability.EMBEDDING, target.candidate().getProvider(), target.candidate().getModel(), () -> sendEmbedding(texts, target));
+    }
+
+    private List<List<Float>> sendEmbedding(List<String> texts, ModelTarget target) {
         AIModelProperties.ProviderConfig provider = HttpResponseHelper.requireProvider(target, provider());
         if (requiresApiKey()) {
             HttpResponseHelper.requireApiKey(provider, provider());
@@ -173,6 +178,7 @@ public abstract class AbstractOpenAIStyleEmbeddingClient implements EmbeddingCli
 
         log.info("{} embedding 完成 - 模型：{}，条数：{}，耗时：{}ms",
                 provider(), model, texts.size(), System.currentTimeMillis() - startTime);
+        ModelGenerationSpans.writeUsage(json);
 
         JsonArray data = json.getAsJsonArray("data");
         if (data == null || data.isEmpty()) {

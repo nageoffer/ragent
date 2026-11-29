@@ -77,7 +77,7 @@ class JevIntentFilterChainTest {
                 node("feedback-fault", "故障报告与排查", "bit_faq")));
 
         when(jevClient.requireTarget()).thenReturn(
-                new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14"));
+                new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14", "zenmux"));
         intentResolver = new IntentResolver(
                 new JevIntentClassifier(registry, jevClient, intentProperties), Runnable::run);
 

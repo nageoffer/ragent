@@ -29,6 +29,7 @@ import com.nageoffer.ai.ragent.infra.http.ModelClientErrorType;
 import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
 import com.nageoffer.ai.ragent.infra.http.UpstreamError;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -80,7 +81,8 @@ public class JevClient {
         return new JevTarget(
                 ModelUrlResolver.resolveUrl(provider, candidate, ModelCapability.JEV),
                 provider.getApiKey(),
-                candidate.getModel());
+                candidate.getModel(),
+                candidate.getProvider());
     }
 
     /**
@@ -93,7 +95,11 @@ public class JevClient {
         if (request == null || CollUtil.isEmpty(request.questions())) {
             throw new IllegalArgumentException("Jev 请求至少要带一条判断");
         }
+        return ModelGenerationSpans.trace(ModelCapability.JEV, target.provider(), target.model(),
+                () -> send(request, target));
+    }
 
+    private JevResponse send(JevRequest request, JevTarget target) {
         Request httpRequest = new Request.Builder()
                 .url(target.url())
                 .post(RequestBody.create(buildBody(target.model(), request).toString(), HttpMediaTypes.JSON))
@@ -112,6 +118,7 @@ public class JevClient {
                     LABEL + " 请求失败: " + e.getMessage(), ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         return parse(respJson, request);
     }
 

@@ -1,0 +1,1 @@
+{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"可以，左耳无声属于性能故障，在十五天内可凭订单号在线申请换货。","role":"assistant"}}],"created":1795680365,"id":"chatcmpl-1e67f3bf-dd49-9963-a536-861ed4bf244c","model":"qwen-flash","object":"chat.completion","usage":{"completion_tokens":21,"prompt_tokens":2955,"prompt_tokens_details":{"cached_tokens":0},"total_tokens":2976}}

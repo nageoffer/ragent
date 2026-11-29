@@ -49,7 +49,7 @@ import static org.mockito.Mockito.when;
 class JevInputRiskDetectorTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final JevTarget TARGET = new JevTarget("http://jev", "key", "typesafe/jev-1.14");
+    private static final JevTarget TARGET = new JevTarget("http://jev", "key", "typesafe/jev-1.14", "zenmux");
 
     private final JevClient jevClient = mock(JevClient.class);
     private final PromptTemplateLoader promptTemplateLoader = new PromptTemplateLoader(new DefaultResourceLoader());
@@ -115,7 +115,7 @@ class JevInputRiskDetectorTest {
      */
     @Test
     void shouldFailAtStartupWithoutApiKey() {
-        when(jevClient.requireTarget()).thenReturn(new JevTarget("http://jev", "  ", "typesafe/jev-1.14"));
+        when(jevClient.requireTarget()).thenReturn(new JevTarget("http://jev", "  ", "typesafe/jev-1.14", "zenmux"));
 
         assertThatThrownBy(() -> new JevInputRiskDetector(jevClient, promptTemplateLoader))
                 .isInstanceOf(IllegalStateException.class)

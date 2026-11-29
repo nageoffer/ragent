@@ -300,7 +300,7 @@ class JevIntentClassifierTest {
     }
 
     private static JevTarget target() {
-        return new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14");
+        return new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14", "zenmux");
     }
 
     private static JevResponse response(Map<String, Double> nouls) {

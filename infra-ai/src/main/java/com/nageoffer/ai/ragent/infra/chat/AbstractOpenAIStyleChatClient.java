@@ -34,6 +34,7 @@ import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
 import com.nageoffer.ai.ragent.infra.http.UpstreamError;
 import com.nageoffer.ai.ragent.infra.model.ModelTarget;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -114,6 +115,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
     // ==================== 模板方法：同步调用 ====================
 
     protected String doChat(ChatRequest request, ModelTarget target) {
+        return ModelGenerationSpans.trace(ModelCapability.CHAT, target.candidate().getProvider(),
+                target.candidate().getModel(), () -> sendChat(request, target));
+    }
+
+    private String sendChat(ChatRequest request, ModelTarget target) {
         AIModelProperties.ProviderConfig provider = HttpResponseHelper.requireProvider(target, provider());
         if (requiresApiKey()) {
             HttpResponseHelper.requireApiKey(provider, provider());
@@ -139,6 +145,7 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                     ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         return extractChatContent(respJson);
     }
 

@@ -32,6 +32,7 @@ import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
 import com.nageoffer.ai.ragent.infra.http.UpstreamError;
 import com.nageoffer.ai.ragent.infra.model.ModelTarget;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
@@ -80,7 +81,8 @@ public class BaiLianRerankClient implements RerankClient {
             return dedup;
         }
 
-        return doRerank(query, dedup, Math.min(topN, dedup.size()), target);
+        return ModelGenerationSpans.trace(ModelCapability.RERANK, target.candidate().getProvider(), target.candidate().getModel(),
+                () -> doRerank(query, dedup, Math.min(topN, dedup.size()), target));
     }
 
     private List<RetrievedChunk> doRerank(String query, List<RetrievedChunk> candidates, int topN, ModelTarget target) {
@@ -126,6 +128,7 @@ public class BaiLianRerankClient implements RerankClient {
             throw new ModelClientException(provider() + " rerank 请求失败: " + e.getMessage(), ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         JsonObject output = requireOutput(respJson);
 
         JsonArray results = output.getAsJsonArray("results");

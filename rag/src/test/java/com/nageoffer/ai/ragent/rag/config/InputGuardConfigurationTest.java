@@ -52,7 +52,7 @@ class InputGuardConfigurationTest {
     @Test
     void shouldAssembleJevWithResolvedTarget() {
         JevClient jevClient = mock(JevClient.class);
-        when(jevClient.requireTarget()).thenReturn(new JevTarget("http://jev", "key", "typesafe/jev-1.14"));
+        when(jevClient.requireTarget()).thenReturn(new JevTarget("http://jev", "key", "typesafe/jev-1.14", "zenmux"));
 
         InputRiskDetector detector = configuration.inputRiskDetector(
                 bind(Map.of("ragent.input-guard.type", "jev")), mock(LLMService.class), mock(PromptTemplateLoader.class), jevClient);
