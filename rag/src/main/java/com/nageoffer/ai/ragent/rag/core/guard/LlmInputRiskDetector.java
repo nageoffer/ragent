@@ -63,7 +63,9 @@ public class LlmInputRiskDetector implements InputRiskDetector {
                 .maxTokens(MAX_TOKENS)
                 .thinking(false)
                 .build();
-        return parse(llmService.chat(request, Tier.FAST));
+        // fast 档首选 qwen-flash 会把询问规则和后果的正常咨询判成违规（实网回放每句 10 次误拦 1–5 次），
+        // standard 档首选 qwen3.8 同一组回放无误判；fast 档另有检索改写、入库加工等共用，不整档换模型
+        return parse(llmService.chat(request, Tier.STANDARD));
     }
 
     private static Set<InputRisk> parse(String raw) {

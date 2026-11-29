@@ -49,7 +49,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 实网回放：逐条跑 replay-cases.json，命中的类别必须与 expected 完全一致，多报漏报都算错
  * <p>
- * LLM 直连百炼 qwen-flash（fast 档首选），Jev 直连 ZenMux；各自缺密钥时跳过
+ * LLM 直连百炼 qwen3.8-27b（standard 档首选），Jev 直连 ZenMux；各自缺密钥时跳过
  */
 class InputRiskDetectorReplayTest {
 
@@ -106,7 +106,7 @@ class InputRiskDetectorReplayTest {
     }
 
     /**
-     * 只走 fast 档首选，不经路由降级：回放要量的是这一个模型的判断
+     * 只走 standard 档首选，不经路由降级：回放要量的是这一个模型的判断
      */
     private static LLMService bailianFlash() {
         BaiLianChatClient client = new BaiLianChatClient();
@@ -116,10 +116,10 @@ class InputRiskDetectorReplayTest {
         provider.setApiKey(System.getenv("BAILIAN_API_KEY"));
         provider.setEndpoints(Map.of("chat", "/compatible-mode/v1/chat/completions"));
         AIModelProperties.ModelCandidate candidate = new AIModelProperties.ModelCandidate();
-        candidate.setId("qwen-flash");
+        candidate.setId("qwen3.8");
         candidate.setProvider("bailian");
-        candidate.setModel("qwen-flash");
-        ModelTarget target = new ModelTarget("qwen-flash", candidate, provider, 5_000L);
+        candidate.setModel("qwen3.8-27b");
+        ModelTarget target = new ModelTarget("qwen3.8", candidate, provider, 120_000L);
         return new LLMService() {
             @Override
             public String chat(ChatRequest request) {
