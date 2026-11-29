@@ -212,13 +212,6 @@ public class MultiChannelRetrievalEngine {
                 .sorted(Comparator.comparingInt(SearchResultPostProcessor::getOrder))
                 .toList();
 
-        if (enabledProcessors.isEmpty()) {
-            log.warn("没有启用的后置处理器，直接返回原始结果");
-            return results.stream()
-                    .flatMap(r -> r.getChunks().stream())
-                    .collect(Collectors.toList());
-        }
-
         List<RetrievedChunk> chunks = results.stream()
                 .flatMap(r -> r.getChunks().stream())
                 .collect(Collectors.toList());
@@ -279,14 +272,10 @@ public class MultiChannelRetrievalEngine {
      * 作用域在此处算一次挂进上下文，各通道只读不判，保证同一子问题内三条通道的检索范围一致
      */
     private SearchContext buildSearchContext(SubQuestionIntent subIntent, RetrievalBudget budget) {
-        List<SubQuestionIntent> subIntents = List.of(subIntent);
-        String question = subIntent.subQuestion();
-
         return SearchContext.builder()
-                .originalQuestion(question)
-                .rewrittenQuestion(question)
+                .question(subIntent.subQuestion())
                 .budget(budget)
-                .retrievalScope(retrievalScopeResolver.resolve(subIntents))
+                .retrievalScope(retrievalScopeResolver.resolve(subIntent))
                 .build();
     }
 }

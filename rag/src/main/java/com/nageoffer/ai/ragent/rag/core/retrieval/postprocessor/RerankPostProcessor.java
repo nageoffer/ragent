@@ -40,8 +40,7 @@ import java.util.Set;
 /**
  * Rerank 后置处理器
  * <p>
- * 使用 Rerank 模型对结果进行重排序
- * 这是最后一个处理器，输出最终的 Top-K 结果
+ * 使用 Rerank 模型对结果进行重排序，截到 Top-K；其后还有证据闸门按精排分决定整批去留
  */
 @Slf4j
 @Component
@@ -59,7 +58,7 @@ public class RerankPostProcessor implements SearchResultPostProcessor {
 
     @Override
     public int getOrder() {
-        return 10;  // 最后执行
+        return 10;
     }
 
     @Override
@@ -76,7 +75,7 @@ public class RerankPostProcessor implements SearchResultPostProcessor {
             return chunks;
         }
 
-        List<RetrievedChunk> reranked = rerank(context.getMainQuestion(), chunks, context.getBudget().contextTopK());
+        List<RetrievedChunk> reranked = rerank(context.getQuestion(), chunks, context.getBudget().contextTopK());
 
         logScoreSpread(reranked);
         logAttribution(chunks, reranked, results);

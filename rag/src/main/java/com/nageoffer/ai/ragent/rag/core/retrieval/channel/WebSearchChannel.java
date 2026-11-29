@@ -103,7 +103,7 @@ public class WebSearchChannel implements SearchChannel {
     public SearchChannelResult search(SearchContext context) {
         long startTime = System.currentTimeMillis();
         try {
-            String query = context.getMainQuestion();
+            String query = context.getQuestion();
             if (StrUtil.isBlank(query)) {
                 log.info("You.com 联网检索问题为空，跳过");
                 return emptyResult(System.currentTimeMillis() - startTime);
@@ -139,7 +139,7 @@ public class WebSearchChannel implements SearchChannel {
                     log.warn("You.com 联网检索请求失败, code={}, 返回空结果", response.code());
                     return emptyResult(System.currentTimeMillis() - startTime);
                 }
-                String body = response.body() != null ? response.body().string() : "";
+                String body = response.body().string();
                 chunks = parseChunks(body, resolveCount(config));
             }
 

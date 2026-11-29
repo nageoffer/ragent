@@ -152,7 +152,7 @@ class KnowledgeSearchSpansTest {
     private RetrievalEngine engine(SearchChannel channel) {
         ThreadPoolExecutorConfig pools = new ThreadPoolExecutorConfig();
         RetrievalScopeResolver scopeResolver = mock(RetrievalScopeResolver.class);
-        when(scopeResolver.resolve(anyList())).thenReturn(RetrievalScope.global(0.0, List.of("kb-airpods")));
+        when(scopeResolver.resolve(any(SubQuestionIntent.class))).thenReturn(RetrievalScope.global(0.0, List.of("kb-airpods")));
         MultiChannelRetrievalEngine multiChannel = new MultiChannelRetrievalEngine(
                 List.of(channel),
                 List.of(rerank()),

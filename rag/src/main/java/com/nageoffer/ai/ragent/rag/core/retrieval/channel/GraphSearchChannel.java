@@ -90,7 +90,7 @@ public class GraphSearchChannel implements SearchChannel {
             String queryMode = graphProperties.getLightrag().getQueryMode();
 
             GraphEvidence evidence = lightRagClient.retrieveByScope(
-                    context.getMainQuestion(), queryMode, topK, collections);
+                    context.getQuestion(), queryMode, topK, collections);
             if (!scope.directed() && !evidence.unmatched().isEmpty()) {
                 log.warn("图谱全局检索过滤掉 {} 条无主证据（已删库残留或解析失败），残留会挤占 top_k 名额，建议清理图谱",
                         evidence.unmatched().size());

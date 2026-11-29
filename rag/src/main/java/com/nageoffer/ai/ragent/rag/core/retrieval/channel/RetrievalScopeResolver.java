@@ -17,7 +17,6 @@
 
 package com.nageoffer.ai.ragent.rag.core.retrieval.channel;
 
-import cn.hutool.core.collection.CollUtil;
 import com.nageoffer.ai.ragent.rag.config.SearchChannelProperties;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScoreFilters;
@@ -47,13 +46,13 @@ public class RetrievalScopeResolver {
     private final KbCollectionProvider kbCollectionProvider;
 
     /**
-     * 解析本次请求的检索作用域
+     * 解析单个子问题的检索作用域
      * <p>
      * 只看 KB 意图最高分：达到置信阈值才收窄，意图个数不参与判定——多一个低分意图不应让系统更准确
      */
-    public RetrievalScope resolve(List<SubQuestionIntent> subIntents) {
+    public RetrievalScope resolve(SubQuestionIntent subIntent) {
         List<String> activeCollections = kbCollectionProvider.listActiveCollections();
-        List<NodeScore> kbIntents = extractKbIntents(subIntents);
+        List<NodeScore> kbIntents = extractKbIntents(subIntent);
         double topScore = kbIntents.stream().mapToDouble(NodeScore::getScore).max().orElse(0.0);
 
         if (kbIntents.isEmpty()) {
@@ -95,15 +94,9 @@ public class RetrievalScopeResolver {
      * <p>
      * 绑定为空的意图既检索不到东西，也不该拉高置信度判定
      */
-    private List<NodeScore> extractKbIntents(List<SubQuestionIntent> subIntents) {
-        if (CollUtil.isEmpty(subIntents)) {
-            return List.of();
-        }
+    private List<NodeScore> extractKbIntents(SubQuestionIntent subIntent) {
         double minScore = properties.getScope().getMinIntentScore();
-        List<NodeScore> allScores = subIntents.stream()
-                .flatMap(si -> si.nodeScores().stream())
-                .toList();
-        return NodeScoreFilters.kb(allScores, minScore).stream()
+        return NodeScoreFilters.kb(subIntent.nodeScores(), minScore).stream()
                 .filter(nodeScore -> !nodeScore.getNode().getEffectiveCollectionNames().isEmpty())
                 .collect(Collectors.toMap(
                         nodeScore -> nodeScore.getNode().getId(),

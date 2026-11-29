@@ -52,7 +52,7 @@ class WebSearchChannelLiveTest {
         assertTrue(channel.isEnabled(SearchContext.builder().budget(RetrievalBudget.uniform(3)).build()));
 
         SearchChannelResult result = channel.search(SearchContext.builder()
-                .originalQuestion("What is Retrieval-Augmented Generation?")
+                .question("What is Retrieval-Augmented Generation?")
                 .budget(RetrievalBudget.uniform(3))
                 .build());
 

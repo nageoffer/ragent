@@ -96,7 +96,7 @@ public class QueryRewriteTests {
 
     @Test
     public void testQueryTermMapping() {
-        defaultQueryRewriteService.rewrite("阿里使用的是钉钉么？");
+        defaultQueryRewriteService.rewriteWithSplit("阿里使用的是钉钉么？", List.of());
     }
 
     /**

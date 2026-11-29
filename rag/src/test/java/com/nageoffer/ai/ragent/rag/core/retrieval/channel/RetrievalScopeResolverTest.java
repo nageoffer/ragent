@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Set;
-import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -121,7 +120,7 @@ class RetrievalScopeResolverTest {
     }
 
     @Test
-    @DisplayName("多个子问题命中同一个库时命中范围去重")
+    @DisplayName("单个子问题命中同一个库时命中范围去重")
     void duplicatedIntentCollectionsAreDeduplicated() {
         RetrievalScope scope = resolve(intent("kb-finance", 0.9), intent("kb-finance", 0.7));
 
@@ -130,7 +129,7 @@ class RetrievalScopeResolverTest {
     }
 
     @Test
-    @DisplayName("多个子问题命中同一意图节点时按节点去重并保留最高分")
+    @DisplayName("单个子问题命中同一意图节点时保留最高分")
     void duplicatedIntentNodesAreDeduplicatedKeepingTopScore() {
         // 回归：定向路按 NodeScore 逐条 fan-out，不去重则同一库被查两次、
         // 同一 chunk 在通道原始列表占两个名次，下游 RRF 按名次累加会把分数翻倍
@@ -158,17 +157,11 @@ class RetrievalScopeResolverTest {
         assertEquals(List.of("kb-hr", "kb-tech"), scope.supplementCollections());
     }
 
-    /**
-     * 每条意图挂在各自的子问题下，还原「意图按子问题分别识别、再合并」的真实流程
-     */
     private RetrievalScope resolve(NodeScore... nodeScores) {
         KbCollectionProvider provider = mock(KbCollectionProvider.class);
         when(provider.listActiveCollections()).thenReturn(ACTIVE);
         RetrievalScopeResolver resolver = new RetrievalScopeResolver(new SearchChannelProperties(), provider);
-        List<SubQuestionIntent> subIntents = IntStream.range(0, nodeScores.length)
-                .mapToObj(index -> new SubQuestionIntent("子问题" + index, List.of(nodeScores[index])))
-                .toList();
-        return resolver.resolve(subIntents);
+        return resolver.resolve(new SubQuestionIntent("子问题", List.of(nodeScores)));
     }
 
     private static NodeScore intent(String collection, double score) {
