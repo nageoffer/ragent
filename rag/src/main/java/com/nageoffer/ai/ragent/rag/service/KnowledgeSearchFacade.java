@@ -19,7 +19,6 @@ package com.nageoffer.ai.ragent.rag.service;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
-import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
@@ -36,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -73,12 +73,12 @@ public class KnowledgeSearchFacade {
             return resolved;
         });
 
-        GuidanceDecision guidance = KnowledgeSearchSpans.trace(Stage.GUIDANCE,
+        Optional<String> guidance = KnowledgeSearchSpans.trace(Stage.GUIDANCE,
                 () -> guidanceService.detectAmbiguity(rewriteResult.rewrittenQuestion(), subIntents));
-        if (guidance.isPrompt()) {
+        if (guidance.isPresent()) {
             log.info("Agent 知识库检索命中歧义引导，跳过检索, question={}",
                     rewriteResult.rewrittenQuestion());
-            return guidance.getPrompt();
+            return guidance.get();
         }
 
         RetrievalContext retrievalCtx = retrievalEngine.retrieve(subIntents);

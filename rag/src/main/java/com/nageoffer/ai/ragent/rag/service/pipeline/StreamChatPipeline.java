@@ -25,7 +25,6 @@ import com.nageoffer.ai.ragent.framework.convention.SourceRef;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
 import com.nageoffer.ai.ragent.infra.chat.StreamCancellationHandle;
-import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
@@ -49,6 +48,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 流式对话流水线
@@ -120,15 +120,15 @@ public class StreamChatPipeline {
     }
 
     private boolean handleGuidance(StreamChatContext ctx) {
-        GuidanceDecision decision = guidanceService.detectAmbiguity(
+        Optional<String> guidance = guidanceService.detectAmbiguity(
                 ctx.getRewriteResult().rewrittenQuestion(),
                 ctx.getSubIntents()
         );
-        if (!decision.isPrompt()) {
+        if (guidance.isEmpty()) {
             return false;
         }
         StreamCallback callback = ctx.getCallback();
-        callback.onContent(decision.getPrompt());
+        callback.onContent(guidance.get());
         callback.onComplete();
         return true;
     }

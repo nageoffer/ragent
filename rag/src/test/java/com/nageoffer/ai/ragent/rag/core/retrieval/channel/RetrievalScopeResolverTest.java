@@ -120,32 +120,6 @@ class RetrievalScopeResolverTest {
     }
 
     @Test
-    @DisplayName("单个子问题命中同一个库时命中范围去重")
-    void duplicatedIntentCollectionsAreDeduplicated() {
-        RetrievalScope scope = resolve(intent("kb-finance", 0.9), intent("kb-finance", 0.7));
-
-        assertEquals(List.of("kb-finance"), scope.targetCollections());
-        assertEquals(List.of("kb-hr", "kb-tech"), scope.supplementCollections());
-    }
-
-    @Test
-    @DisplayName("单个子问题命中同一意图节点时保留最高分")
-    void duplicatedIntentNodesAreDeduplicatedKeepingTopScore() {
-        // 回归：定向路按 NodeScore 逐条 fan-out，不去重则同一库被查两次、
-        // 同一 chunk 在通道原始列表占两个名次，下游 RRF 按名次累加会把分数翻倍
-        RetrievalScope scope = resolve(intent("kb-finance", 0.7), intent("kb-finance", 0.9));
-
-        assertEquals(1, scope.intents().size(), "同一意图节点只应保留一条");
-        assertEquals(0.9, scope.intents().get(0).getScore(), "应保留该节点的最高命中分");
-        assertEquals(scope.targetCollections(),
-                scope.intents().stream()
-                        .flatMap(nodeScore -> nodeScore.getNode().getEffectiveCollectionNames().stream())
-                        .distinct()
-                        .toList(),
-                "定向路实际查询范围须与 targetCollections 一致，否则补充范围的差集算不准");
-    }
-
-    @Test
     @DisplayName("不同意图节点绑定同一个库时都保留，去重交由扇出层按查询身份处理")
     void distinctIntentNodesOnSameCollectionAreKept() {
         RetrievalScope scope = resolve(

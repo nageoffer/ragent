@@ -22,7 +22,6 @@ import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
 import com.nageoffer.ai.ragent.infra.enums.ModelCapability;
 import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.SearchChannelProperties;
-import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
@@ -51,6 +50,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -150,7 +150,7 @@ class KnowledgeSearchFacadeTest {
                 .thenReturn(new RewriteResult(QUESTION, List.of(QUESTION)));
         when(intentResolver.resolve(any(RewriteResult.class))).thenReturn(subIntents);
         KnowledgeSearchFacade facade = facade();
-        when(guidanceService.detectAmbiguity(QUESTION, subIntents)).thenReturn(GuidanceDecision.prompt(prompt));
+        when(guidanceService.detectAmbiguity(QUESTION, subIntents)).thenReturn(Optional.of(prompt));
 
         assertEquals(prompt, facade.search(QUESTION));
         verify(retrievalEngine, never()).retrieve(anyList());
@@ -222,7 +222,7 @@ class KnowledgeSearchFacadeTest {
                     chatUnder("intent", List.of(new SubQuestionIntent(QUESTION, List.of()))));
             KnowledgeSearchFacade facade = facade();
             when(guidanceService.detectAmbiguity(anyString(), anyList())).thenAnswer(invocation ->
-                    chatUnder("guidance", GuidanceDecision.none()));
+                    chatUnder("guidance", Optional.empty()));
             Span tool = tracerProvider.get("test").spanBuilder("execute_tool search_knowledge").startSpan();
             try (Scope ignored = tool.makeCurrent()) {
                 facade.search(QUESTION);
@@ -253,7 +253,7 @@ class KnowledgeSearchFacadeTest {
     }
 
     private KnowledgeSearchFacade facade() {
-        when(guidanceService.detectAmbiguity(anyString(), anyList())).thenReturn(GuidanceDecision.none());
+        when(guidanceService.detectAmbiguity(anyString(), anyList())).thenReturn(Optional.empty());
         return new KnowledgeSearchFacade(queryRewriteService, intentResolver, guidanceService, retrievalEngine,
                 new KnowledgeEvidenceRenderer(new SearchChannelProperties()));
     }

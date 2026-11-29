@@ -47,8 +47,7 @@ public class RAGConstant {
     public static final double INTENT_MIN_SCORE = 0.35;
 
     /**
-     * 单次查询最多参与的意图数量上限
-     * 防止拉取过多 Collection 导致性能问题
+     * 每道子问题最多保留的意图数量
      */
     public static final int MAX_INTENT_COUNT = 3;
 

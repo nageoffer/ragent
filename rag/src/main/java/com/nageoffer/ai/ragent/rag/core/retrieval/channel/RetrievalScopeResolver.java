@@ -26,11 +26,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 检索作用域解析器
@@ -95,11 +93,7 @@ public class RetrievalScopeResolver {
     }
 
     /**
-     * 提取达到最低分、真正绑定了 collection 且按意图节点去重的 KB 意图
-     * <p>
-     * 去重是必须的：同一节点被重复打分会产出多条 NodeScore，而三处取值都对条数敏感——
-     * {@code topScore} 取最大分、向量定向深度取 {@code node.topK} 的最大值、归因按节点累加到同一 collection。
-     * 取数本身是按 collection 并集单次查询，不按节点 fan-out（见 {@code VectorSearchChannel#retrieveDirected}）
+     * 提取达到最低分、真正绑定了 collection 的 KB 意图
      * <p>
      * 绑定为空的意图既检索不到东西，也不该拉高置信度判定
      */
@@ -107,13 +101,6 @@ public class RetrievalScopeResolver {
         double minScore = properties.getScope().getMinIntentScore();
         return NodeScoreFilters.kb(subIntent.nodeScores(), minScore).stream()
                 .filter(nodeScore -> !nodeScore.getNode().getEffectiveCollectionNames().isEmpty())
-                .collect(Collectors.toMap(
-                        nodeScore -> nodeScore.getNode().getId(),
-                        nodeScore -> nodeScore,
-                        // 同一节点保留最高分：分数只用于置信度判定，取最高才是该节点的真实命中强度
-                        (left, right) -> left.getScore() >= right.getScore() ? left : right,
-                        LinkedHashMap::new))
-                .values().stream()
                 .toList();
     }
 }

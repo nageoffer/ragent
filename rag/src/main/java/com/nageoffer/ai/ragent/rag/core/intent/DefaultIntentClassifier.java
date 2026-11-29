@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -206,7 +207,7 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
     }
 
     /**
-     * 解析意图打分，按 score 降序返回
+     * 解析意图打分，同一 id 只留最高分，按 score 降序返回
      */
     private List<NodeScore> parseScores(String raw, Map<String, IntentNode> candidateById) {
         // 移除可能的 markdown 代码块标记
@@ -222,7 +223,7 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
             throw new IllegalArgumentException("LLM 返回了非预期的 JSON 格式");
         }
 
-        List<NodeScore> scores = new ArrayList<>();
+        Map<String, NodeScore> bestById = new LinkedHashMap<>();
         for (JsonElement el : arr) {
             if (!el.isJsonObject()) continue;
             JsonObject obj = el.getAsJsonObject();
@@ -236,10 +237,11 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
                 continue;
             }
 
-            scores.add(new NodeScore(node, obj.get("score").getAsDouble()));
+            bestById.merge(id, new NodeScore(node, obj.get("score").getAsDouble()),
+                    (kept, current) -> kept.getScore() >= current.getScore() ? kept : current);
         }
 
-        // 降序排序
+        List<NodeScore> scores = new ArrayList<>(bestById.values());
         scores.sort(Comparator.comparingDouble(NodeScore::getScore).reversed());
 
         return scores;

@@ -33,10 +33,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -64,19 +62,22 @@ public class IntentGuidanceService {
     private final PromptTemplateLoader promptTemplateLoader;
     private final AmbiguityLLMChecker ambiguityLLMChecker;
 
+    /**
+     * 判定是否需要用户澄清
+     *
+     * @return 需要澄清时返回澄清话术，否则为空
+     */
     @RagTraceNode(name = "guidance-detect", type = "GUIDANCE")
-    public GuidanceDecision detectAmbiguity(String question, List<SubQuestionIntent> subIntents) {
+    public Optional<String> detectAmbiguity(String question, List<SubQuestionIntent> subIntents) {
         if (!Boolean.TRUE.equals(guidanceProperties.getEnabled())) {
-            return GuidanceDecision.none();
+            return Optional.empty();
         }
 
         AmbiguityGroup group = findAmbiguityGroup(question, subIntents);
         if (group == null || CollUtil.isEmpty(group.ranked())) {
-            return GuidanceDecision.none();
+            return Optional.empty();
         }
-
-        String prompt = buildPrompt(group.topicName(), group.ranked());
-        return GuidanceDecision.prompt(prompt);
+        return Optional.of(buildPrompt(group.topicName(), group.ranked()));
     }
 
     private AmbiguityGroup findAmbiguityGroup(String question, List<SubQuestionIntent> subIntents) {
@@ -84,12 +85,13 @@ public class IntentGuidanceService {
             return null;
         }
 
-        List<NodeScore> ranked = rankCandidates(filterCandidates(subIntents.get(0).nodeScores()));
+        // Workflow 的候选里有 SYSTEM 节点，澄清只在 KB 意图之间做
+        List<NodeScore> ranked = NodeScoreFilters.kb(subIntents.get(0).nodeScores());
         if (ranked.size() < 2) {
             return null;
         }
 
-        PathConflict conflict = collectPathConflicts(question, ranked);
+        AmbiguityGroup conflict = collectPathConflicts(question, ranked);
         if (conflict == null) {
             return null;
         }
@@ -102,32 +104,10 @@ public class IntentGuidanceService {
         return new AmbiguityGroup(conflict.topicName(), trimRankedOptions(conflict.ranked()));
     }
 
-    private List<NodeScore> filterCandidates(List<NodeScore> scores) {
-        if (CollUtil.isEmpty(scores)) {
-            return List.of();
-        }
-        return NodeScoreFilters.kb(scores, RAGConstant.INTENT_MIN_SCORE);
-    }
-
-    /**
-     * 按节点去重并按分数降序，同一节点重复命中时保留高分那条
-     */
-    private List<NodeScore> rankCandidates(List<NodeScore> candidates) {
-        Map<String, NodeScore> bestByNode = new LinkedHashMap<>();
-        for (NodeScore candidate : candidates) {
-            IntentNode node = candidate.getNode();
-            String key = StrUtil.blankToDefault(node.getId(), StrUtil.emptyIfNull(node.getName()));
-            bestByNode.merge(key, candidate, (kept, current) -> kept.getScore() >= current.getScore() ? kept : current);
-        }
-        return bestByNode.values().stream()
-                .sorted(Comparator.comparingDouble(NodeScore::getScore).reversed())
-                .toList();
-    }
-
     /**
      * 以最高分候选为主候选，收集与它构成路径重名的其它候选
      */
-    private PathConflict collectPathConflicts(String question, List<NodeScore> ranked) {
+    private AmbiguityGroup collectPathConflicts(String question, List<NodeScore> ranked) {
         Map<String, IntentNode> nodeCache = new HashMap<>();
         NodeScore primary = ranked.get(0);
         List<IntentNode> primaryPath = buildNodePath(primary.getNode(), nodeCache);
@@ -152,7 +132,7 @@ public class IntentGuidanceService {
             return null;
         }
         log.info("候选意图路径重名[{}], 调 LLM 确认是否需要澄清, question={}", topicName, question);
-        return new PathConflict(topicName, conflicts);
+        return new AmbiguityGroup(topicName, conflicts);
     }
 
     /**
@@ -285,11 +265,8 @@ public class IntentGuidanceService {
     }
 
     /**
-     * 待 LLM 确认的路径重名候选组
+     * 路径重名的候选组，topicName 是重名的节点名
      */
-    private record PathConflict(String topicName, List<NodeScore> ranked) {
-    }
-
     private record AmbiguityGroup(String topicName, List<NodeScore> ranked) {
     }
 }

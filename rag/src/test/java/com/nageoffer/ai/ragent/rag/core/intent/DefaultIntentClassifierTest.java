@@ -121,6 +121,23 @@ class DefaultIntentClassifierTest {
     }
 
     @Test
+    @DisplayName("模型对同一 id 打两次分时只留最高分那条")
+    void duplicatedIdKeepsHighestScore() {
+        stubSingleKbCandidate();
+        when(llmService.chat(any())).thenReturn("""
+                [
+                  {"id":"kb-return","score":0.5},
+                  {"id":"kb-return","score":0.8}
+                ]
+                """);
+
+        List<NodeScore> scores = classifier.classifyTargets("AirPods Pro 左耳没声音能退吗");
+
+        assertEquals(1, scores.size());
+        assertEquals(0.8, scores.get(0).getScore());
+    }
+
+    @Test
     void skipsLlmWhenIntentTreeIsEmpty() {
         when(intentTreeCacheManager.getIntentTreeFromCache()).thenReturn(List.of());
         when(intentNodeMapper.selectList(any())).thenReturn(List.of());
