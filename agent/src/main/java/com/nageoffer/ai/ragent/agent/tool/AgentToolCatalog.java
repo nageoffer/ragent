@@ -21,6 +21,7 @@ import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryFlusher;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
 import com.nageoffer.ai.ragent.agent.skill.SkillLoadTool;
 import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients.RemoteTool;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
@@ -67,6 +68,7 @@ public class AgentToolCatalog {
     private final AgentMemoryProperties memoryProperties;
     private final AgentMemoryFlusher memoryFlusher;
     private final AgentSkillRegistry skillRegistry;
+    private final AgentSkillProperties skillProperties;
 
     /**
      * 解析当前可用工具并生成快照，同一请求内指纹与 Toolkit 都从此快照派生
@@ -75,8 +77,10 @@ public class AgentToolCatalog {
      */
     public ResolvedCatalog resolve(Map<String, String> prompts) {
         McpResolution mcp = resolveMcpTools();
+        // 技能常驻时手册已写进人设，按没有可加载的技能处理，不挂 load_skill
+        List<AgentSkill> skills = skillProperties.isResident() ? List.of() : skillRegistry.listEnabled();
         return new ResolvedCatalog(resolveKnowledgeToolDescription(prompts), resolveMemoryToolDescription(prompts),
-                mcp.bindings, mcp.unavailableToolIds, skillRegistry.listEnabled());
+                mcp.bindings, mcp.unavailableToolIds, skills);
     }
 
     /**

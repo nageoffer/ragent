@@ -22,6 +22,7 @@ import com.nageoffer.ai.ragent.agent.confirm.AgentConfirmDenialMiddleware;
 import com.nageoffer.ai.ragent.agent.memory.AgentContextCompactionMiddleware;
 import com.nageoffer.ai.ragent.agent.memory.AgentUserMemoryMiddleware;
 import com.nageoffer.ai.ragent.agent.skill.AgentSkillMaskingMiddleware;
+import com.nageoffer.ai.ragent.agent.skill.ResidentSkillPrompt;
 import com.nageoffer.ai.ragent.agent.state.PgAgentStateStore;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolBatchMiddleware;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolCatalog;
@@ -53,6 +54,7 @@ public class ReActAgentProvider {
 
     private final AgentPromptResolver agentPromptResolver;
     private final AgentToolCatalog toolCatalog;
+    private final ResidentSkillPrompt residentSkillPrompt;
     private final Model agentChatModel;
     private final PgAgentStateStore agentStateStore;
     private final AgentProperties agentProperties;
@@ -133,7 +135,7 @@ public class ReActAgentProvider {
         if (StrUtil.isBlank(persona)) {
             throw new IllegalStateException("Agent人设内容不允许为空");
         }
-        return persona;
+        return residentSkillPrompt.appendTo(persona);
     }
 
     /**

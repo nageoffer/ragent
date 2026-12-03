@@ -98,7 +98,7 @@ class SkillLoadToolActivationTest {
                 .toolkit(toolkit)
                 .stateStore(new InMemoryAgentStateStore())
                 .permissionContext(PermissionContextState.builder().mode(PermissionMode.BYPASS).build())
-                .middleware(new AgentSkillMaskingMiddleware(registry))
+                .middleware(new AgentSkillMaskingMiddleware(registry, new AgentSkillProperties()))
                 .maxIters(3)
                 .build();
 

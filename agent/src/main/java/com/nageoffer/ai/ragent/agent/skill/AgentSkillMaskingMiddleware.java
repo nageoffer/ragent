@@ -49,6 +49,8 @@ import java.util.stream.Collectors;
  * <p>
  * 解锁只认上下文里的 load_skill 结果，手册被压缩带走时工具一并收回；
  * 遮蔽只管工具可见性，不替代操作确认与业务校验
+ * <p>
+ * 技能常驻（agent.skill.resident）时手册开局就在人设里，不遮蔽任何工具
  */
 @Slf4j
 @Component
@@ -62,6 +64,7 @@ public class AgentSkillMaskingMiddleware implements MiddlewareBase {
     public static final String MASKED_TOOLS_ATTRIBUTE = "ragent_masked_tools";
 
     private final AgentSkillRegistry skillRegistry;
+    private final AgentSkillProperties skillProperties;
 
     /**
      * 排在最内层，看到的是压缩与改写之后的最终消息列表
@@ -97,6 +100,10 @@ public class AgentSkillMaskingMiddleware implements MiddlewareBase {
      * @return 需遮蔽的工具 ID 集合
      */
     private Set<String> maskedTools(List<Msg> messages) {
+        // 空集照样写进调用上下文，工具执行前的复查读到的是同一份结论
+        if (skillProperties.isResident()) {
+            return Set.of();
+        }
         List<AgentSkill> skills = skillRegistry.listEnabled();
         if (skills.isEmpty()) {
             return Set.of();

@@ -23,6 +23,9 @@ import com.nageoffer.ai.ragent.agent.memory.AgentMemoryFlusher;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
 import com.nageoffer.ai.ragent.agent.memory.AgentUserMemoryMiddleware;
 import com.nageoffer.ai.ragent.agent.skill.AgentSkillMaskingMiddleware;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
+import com.nageoffer.ai.ragent.agent.skill.ResidentSkillPrompt;
+import com.nageoffer.ai.ragent.agent.skill.SkillLoadTool;
 import com.nageoffer.ai.ragent.agent.state.PgAgentStateStore;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolBatchMiddleware;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolCatalog;
@@ -33,6 +36,7 @@ import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients;
 import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients.RemoteTool;
 import com.nageoffer.ai.ragent.rag.core.prompt.AgentPromptResolver;
 import com.nageoffer.ai.ragent.rag.core.prompt.AgentPromptSlot;
+import com.nageoffer.ai.ragent.rag.core.skill.AgentSkill;
 import com.nageoffer.ai.ragent.rag.core.skill.AgentSkillRegistry;
 import com.nageoffer.ai.ragent.rag.enums.IntentKind;
 import com.nageoffer.ai.ragent.rag.service.KnowledgeSearchFacade;
@@ -85,6 +89,8 @@ class ReActAgentProviderTest {
     private IntentNodeRegistry intentNodeRegistry;
     private AgentMcpClients mcpClients;
     private AgentPromptResolver agentPromptResolver;
+    private AgentSkillRegistry skillRegistry;
+    private AgentSkillProperties skillProperties;
     private AgentToolCatalog toolCatalog;
     private ReActAgentProvider provider;
     private OpenAIChatModel model;
@@ -103,6 +109,8 @@ class ReActAgentProviderTest {
                 mcpNode("sales", "销售查询", "sales_query")));
         RemoteTool salesTool = executor("sales_query");
         when(mcpClients.get("sales_query")).thenReturn(salesTool);
+        skillRegistry = mock(AgentSkillRegistry.class);
+        skillProperties = new AgentSkillProperties();
 
         toolCatalog = spy(new AgentToolCatalog(
                 mock(KnowledgeSearchFacade.class),
@@ -110,7 +118,8 @@ class ReActAgentProviderTest {
                 mcpClients,
                 new AgentMemoryProperties(),
                 mock(AgentMemoryFlusher.class),
-                mock(AgentSkillRegistry.class)));
+                skillRegistry,
+                skillProperties));
         agentProperties = new AgentProperties();
         model = mock(OpenAIChatModel.class);
         when(model.getModelName()).thenReturn("recovery-test");
@@ -118,6 +127,7 @@ class ReActAgentProviderTest {
         provider = new ReActAgentProvider(
                 agentPromptResolver,
                 toolCatalog,
+                new ResidentSkillPrompt(skillRegistry, skillProperties),
                 model,
                 stateStore,
                 agentProperties,
@@ -280,6 +290,33 @@ class ReActAgentProviderTest {
         assertThat(active.catalog().displayNameOf("unknown_query")).isEqualTo("unknown_query");
     }
 
+    @Test
+    void shouldKeepPersonaAndSkillLoaderWhenSkillsLoadOnDemand() {
+        when(skillRegistry.listEnabled()).thenReturn(List.of(returnSkill("先核对订单")));
+
+        var active = provider.getAgent();
+
+        assertThat(active.agent().getSysPrompt()).isEqualTo("你是 Ragent");
+        assertThat(active.agent().getToolkit().getToolNames()).contains(SkillLoadTool.TOOL_NAME);
+    }
+
+    @Test
+    void shouldAppendAllManualsAfterPersonaWhenResident() {
+        skillProperties.setResident(true);
+        when(skillRegistry.listEnabled()).thenReturn(List.of(
+                returnSkill("先核对订单\n"),
+                new AgentSkill("leave_apply", "请假办理", "员工请假", "先查假期余额", List.of())));
+
+        var active = provider.getAgent();
+
+        assertThat(active.agent().getSysPrompt()).isEqualTo("你是 Ragent\n\n" + ResidentSkillPrompt.HEADER
+                + "\n\n技能「退货办理」\n适用条件：办理退货\n\n先核对订单"
+                + "\n\n---\n\n技能「请假办理」\n适用条件：员工请假\n\n先查假期余额");
+        assertThat(active.agent().getToolkit().getToolNames())
+                .contains("sales_query")
+                .doesNotContain(SkillLoadTool.TOOL_NAME);
+    }
+
     /**
      * 重试会让同一 toolCallId 产生多个 span，事实源 CAS 只保首次起止，节点数对不上
      */
@@ -334,6 +371,10 @@ class ReActAgentProviderTest {
         ArgumentCaptor<GenerateOptions> options = ArgumentCaptor.forClass(GenerateOptions.class);
         verify(model).stream(any(), any(), options.capture());
         return options.getValue();
+    }
+
+    private AgentSkill returnSkill(String content) {
+        return new AgentSkill("return_apply", "退货办理", "办理退货", content, List.of("sales_query"));
     }
 
     private IntentNode mcpNode(String id, String name, String toolId) {

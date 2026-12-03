@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.agent.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nageoffer.ai.ragent.agent.config.AgentProperties;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
 import com.nageoffer.ai.ragent.agent.trace.AgentTraceProperties;
 import com.nageoffer.ai.ragent.infra.config.AIModelProperties;
 import com.nageoffer.ai.ragent.rag.config.GraphProperties;
@@ -52,6 +53,7 @@ class SystemSettingsControllerTest {
     private final AgentProperties agent = new AgentProperties();
     private final AgentMemoryProperties memory = new AgentMemoryProperties();
     private final AgentTraceProperties trace = new AgentTraceProperties();
+    private final AgentSkillProperties skill = new AgentSkillProperties();
     private final MemoryProperties workflowMemory = new MemoryProperties();
     private final AIModelProperties ai = new AIModelProperties();
 
@@ -67,6 +69,7 @@ class SystemSettingsControllerTest {
                 .withBean(AgentProperties.class, () -> agent)
                 .withBean(AgentMemoryProperties.class, () -> memory)
                 .withBean(AgentTraceProperties.class, () -> trace)
+                .withBean(AgentSkillProperties.class, () -> skill)
                 .withBean(OrchestrationProperties.class, () -> engine)
                 .withBean(RagStorageProperties.class, RagStorageProperties::new)
                 .withBean(KeywordProperties.class, KeywordProperties::new)
@@ -127,6 +130,7 @@ class SystemSettingsControllerTest {
             assertThat(result.getAgent().memory().summaryTargetChars()).isEqualTo(2000);
             assertThat(result.getAgent().maxConcurrentRunsPerUser()).isEqualTo(3);
             assertThat(result.getAgent().traceEnabled()).isTrue();
+            assertThat(result.getAgent().skillResident()).isFalse();
 
             memory.setContextWindowChars(40000);
             var updated = controller.settings().getData().getAgent().memory();
