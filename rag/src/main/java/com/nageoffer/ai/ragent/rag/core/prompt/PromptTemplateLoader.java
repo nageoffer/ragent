@@ -18,10 +18,9 @@
 package com.nageoffer.ai.ragent.rag.core.prompt;
 
 import cn.hutool.core.util.StrUtil;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -36,10 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PromptTemplateLoader {
 
-    private final ResourceLoader resourceLoader;
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> sectionCache = new ConcurrentHashMap<>();
 
@@ -113,8 +110,10 @@ public class PromptTemplateLoader {
      * @throws IllegalStateException 当模板文件不存在或读取失败时抛出
      */
     private String readResource(String path) {
-        String location = path.startsWith("classpath:") ? path : "classpath:" + path;
-        Resource resource = resourceLoader.getResource(location);
+        // 模板随代码打包，用本类的类加载器读取；线程上下文类加载器随调用线程而变，
+        // 由 ForkJoinPool.commonPool 派生的线程上是系统类加载器，fat JAR 下读不到嵌套 jar 里的模板
+        String location = StrUtil.removePrefix(path, "classpath:");
+        Resource resource = new ClassPathResource(location, PromptTemplateLoader.class.getClassLoader());
         if (!resource.exists()) {
             throw new IllegalStateException("提示词模板路径不存在：" + path);
         }

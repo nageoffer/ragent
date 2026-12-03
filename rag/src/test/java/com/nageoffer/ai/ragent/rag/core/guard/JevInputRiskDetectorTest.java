@@ -29,7 +29,6 @@ import com.nageoffer.ai.ragent.infra.jev.JevTarget;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.core.io.DefaultResourceLoader;
 
 import java.util.Map;
 import java.util.Optional;
@@ -52,7 +51,7 @@ class JevInputRiskDetectorTest {
     private static final JevTarget TARGET = new JevTarget("http://jev", "key", "typesafe/jev-1.14", "zenmux");
 
     private final JevClient jevClient = mock(JevClient.class);
-    private final PromptTemplateLoader promptTemplateLoader = new PromptTemplateLoader(new DefaultResourceLoader());
+    private final PromptTemplateLoader promptTemplateLoader = new PromptTemplateLoader();
 
     private JevInputRiskDetector detector() {
         when(jevClient.requireTarget()).thenReturn(TARGET);

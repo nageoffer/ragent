@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import org.springframework.core.io.DefaultResourceLoader;
 
 import java.util.List;
 import java.util.Optional;
@@ -48,7 +47,7 @@ class LlmInputRiskDetectorTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final LLMService llmService = mock(LLMService.class);
-    private final PromptTemplateLoader promptTemplateLoader = new PromptTemplateLoader(new DefaultResourceLoader());
+    private final PromptTemplateLoader promptTemplateLoader = new PromptTemplateLoader();
     private final LlmInputRiskDetector detector = new LlmInputRiskDetector(llmService, promptTemplateLoader);
 
     /**

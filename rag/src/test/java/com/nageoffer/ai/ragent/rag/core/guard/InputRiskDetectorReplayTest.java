@@ -33,7 +33,6 @@ import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.InputStream;
@@ -59,13 +58,13 @@ class InputRiskDetectorReplayTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "BAILIAN_API_KEY", matches = ".+")
     void llmShouldMatchEveryReplayCase() throws Exception {
-        replay("llm", new LlmInputRiskDetector(bailianFlash(), new PromptTemplateLoader(new DefaultResourceLoader())));
+        replay("llm", new LlmInputRiskDetector(bailianFlash(), new PromptTemplateLoader()));
     }
 
     @Test
     @EnabledIfEnvironmentVariable(named = "ZENMUX_API_KEY", matches = ".+")
     void jevShouldMatchEveryReplayCase() throws Exception {
-        replay("jev", new JevInputRiskDetector(zenmuxJev(), new PromptTemplateLoader(new DefaultResourceLoader())));
+        replay("jev", new JevInputRiskDetector(zenmuxJev(), new PromptTemplateLoader()));
     }
 
     private void replay(String label, InputRiskDetector detector) throws Exception {

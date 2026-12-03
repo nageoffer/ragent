@@ -25,7 +25,6 @@ import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.source.CitationContextEnricher;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.DefaultResourceLoader;
 
 import java.util.List;
 import java.util.Set;
@@ -52,7 +51,7 @@ class DefaultContextFormatterTest {
     private DefaultContextFormatter formatter(boolean includeDocName) {
         SearchChannelProperties props = new SearchChannelProperties();
         props.setIncludeDocName(includeDocName);
-        return new DefaultContextFormatter(new PromptTemplateLoader(new DefaultResourceLoader()), props);
+        return new DefaultContextFormatter(new PromptTemplateLoader(), props);
     }
 
     private RetrievedChunk chunk(String id, String text, String docId, String docName, Integer index, float score) {
