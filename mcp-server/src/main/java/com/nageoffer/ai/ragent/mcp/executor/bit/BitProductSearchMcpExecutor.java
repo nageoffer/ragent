@@ -89,7 +89,8 @@ public class BitProductSearchMcpExecutor {
                         + "不要同时传 spuCodes（同时传时按款查），其余筛选条件不生效，已下架的也一起返回"))
                 .optional(string("category", "一级品类")
                         .options(CATEGORIES))
-                .optional(string("keyword", "关键词，在商品名、子品类、标签和卖点里模糊匹配"))
+                .optional(string("keyword", "关键词，在商品名、子品类、品牌、标签和卖点里按整串包含匹配，不拆词，"
+                        + "\"iPhone 17 保护壳\"匹配不到\"保护壳 (适用于 iPhone 17)\"；型号和商品类型分开传，如 keyword=iPhone 17、tags=保护壳"))
                 .optional(string("tags", "标签，多个用逗号分隔，需全部命中，如 长续航,大字体"))
                 .optional(number("minPrice", "价格下限，单位元"))
                 .optional(number("maxPrice", "价格上限，单位元"))
