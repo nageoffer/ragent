@@ -181,6 +181,8 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
                 .temperature(0.1D)
                 .topP(0.3D)
                 .thinking(false)
+                // 只靠提示词约束时，模型偶尔先写分析或直接回答用户问题，解析不成 JSON；由服务端约束只出 JSON 对象
+                .jsonOutput(true)
                 .build();
 
         // 标准档调用；调用失败或 JSON 非法均返回空意图（下游把空意图当作"无意图"兜底）
@@ -217,7 +219,7 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
         if (root.isJsonArray()) {
             arr = root.getAsJsonArray();
         } else if (root.isJsonObject() && root.getAsJsonObject().has("results")) {
-            // 容错：如果模型外面又包了一层 { "results": [...] }
+            // JSON 模式只能输出对象，提示词要求结果放在 results 里；直接给数组的也照收
             arr = root.getAsJsonObject().getAsJsonArray("results");
         } else {
             throw new IllegalArgumentException("LLM 返回了非预期的 JSON 格式");
@@ -250,7 +252,7 @@ public class DefaultIntentClassifier implements IntentClassifier, IntentNodeRegi
     /**
      * 构造给 LLM 的 Prompt：
      * - 列出当前编排模式可用的【候选叶子节点】的 id / 路径 / 描述 / 示例问题
-     * - 要求 LLM 只在这些 id 中选择，输出 JSON 数组：[{"id": "...", "score": 0.9, "reason": "..."}]
+     * - 要求 LLM 只在这些 id 中选择，输出 JSON 对象：{"results": [{"id": "...", "score": 0.9, "reason": "..."}]}
      * - 特别强调：如果问题里只提到 "OA系统"，不要选 "保险系统" 的分类
      * - 每个节点都带 type 标识，模板据此区分知识库检索和系统交互
      */
