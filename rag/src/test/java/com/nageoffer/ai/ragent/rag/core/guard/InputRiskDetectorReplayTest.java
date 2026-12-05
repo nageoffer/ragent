@@ -48,7 +48,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 实网回放：逐条跑 replay-cases.json，命中的类别必须与 expected 完全一致，多报漏报都算错
  * <p>
- * LLM 直连百炼 qwen3.8-27b（standard 档首选），Jev 直连 ZenMux；各自缺密钥时跳过
+ * LLM 直连百炼 qwen4-35b-a3b（standard 档首选），Jev 直连 ZenMux；各自缺密钥时跳过
+ * 环境变量 INPUT_GUARD_REPLAY_REPEATS 设整套重复几遍，默认 1；量稳定性时调大，任一遍不符都算错
  */
 class InputRiskDetectorReplayTest {
 
@@ -58,7 +59,7 @@ class InputRiskDetectorReplayTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "BAILIAN_API_KEY", matches = ".+")
     void llmShouldMatchEveryReplayCase() throws Exception {
-        replay("llm", new LlmInputRiskDetector(bailianFlash(), new PromptTemplateLoader()));
+        replay("llm", new LlmInputRiskDetector(bailianStandard(), new PromptTemplateLoader()));
     }
 
     @Test
@@ -73,41 +74,44 @@ class InputRiskDetectorReplayTest {
             cases = new ObjectMapper().readValue(in, new TypeReference<>() {
             });
         }
+        int repeats = Integer.parseInt(System.getenv().getOrDefault("INPUT_GUARD_REPLAY_REPEATS", "1"));
         List<String> mismatches = new ArrayList<>();
         List<Long> costs = new ArrayList<>();
-        for (Case c : cases) {
-            Optional<PreviousTurn> previous = Optional.ofNullable(c.previous())
-                    .map(turn -> new PreviousTurn(turn.get("user"), turn.get("assistant")));
-            long start = System.nanoTime();
-            String actual;
-            boolean matched;
-            try {
-                Set<InputRisk> risks = detector.detect(c.question(), () -> previous);
-                actual = risks.isEmpty() ? "PASS" : risks.toString();
-                matched = risks.equals(c.expected());
-            } catch (RuntimeException e) {
-                actual = "FAILED " + e.getMessage();
-                matched = false;
-            }
-            long cost = (System.nanoTime() - start) / 1_000_000;
-            costs.add(cost);
-            String expected = c.expected().isEmpty() ? "PASS" : c.expected().toString();
-            System.out.printf("[replay:%s] %s %-24s expected=%-40s actual=%-40s cost=%dms%n",
-                    label, matched ? "ok  " : "MISS", c.name(), expected, actual, cost);
-            if (!matched) {
-                mismatches.add(c.name());
+        for (int round = 1; round <= repeats; round++) {
+            for (Case c : cases) {
+                Optional<PreviousTurn> previous = Optional.ofNullable(c.previous())
+                        .map(turn -> new PreviousTurn(turn.get("user"), turn.get("assistant")));
+                long start = System.nanoTime();
+                String actual;
+                boolean matched;
+                try {
+                    Set<InputRisk> risks = detector.detect(c.question(), () -> previous);
+                    actual = risks.isEmpty() ? "PASS" : risks.toString();
+                    matched = risks.equals(c.expected());
+                } catch (RuntimeException e) {
+                    actual = "FAILED " + e.getMessage();
+                    matched = false;
+                }
+                long cost = (System.nanoTime() - start) / 1_000_000;
+                costs.add(cost);
+                String expected = c.expected().isEmpty() ? "PASS" : c.expected().toString();
+                System.out.printf("[replay:%s] %s %-24s expected=%-40s actual=%-40s cost=%dms%n",
+                        label, matched ? "ok  " : "MISS", c.name(), expected, actual, cost);
+                if (!matched) {
+                    mismatches.add(round + ":" + c.name());
+                }
             }
         }
         List<Long> sorted = costs.stream().sorted().toList();
-        System.out.printf("[replay:%s] cases=%d miss=%d p50=%dms max=%dms%n",
-                label, cases.size(), mismatches.size(), sorted.get(sorted.size() / 2), sorted.get(sorted.size() - 1));
+        System.out.printf("[replay:%s] cases=%d repeats=%d miss=%d p50=%dms max=%dms%n",
+                label, cases.size(), repeats, mismatches.size(), sorted.get(sorted.size() / 2), sorted.get(sorted.size() - 1));
         assertThat(mismatches).isEmpty();
     }
 
     /**
      * 只走 standard 档首选，不经路由降级：回放要量的是这一个模型的判断
      */
-    private static LLMService bailianFlash() {
+    private static LLMService bailianStandard() {
         BaiLianChatClient client = new BaiLianChatClient();
         ReflectionTestUtils.setField(client, "syncHttpClient", new OkHttpClient());
         AIModelProperties.ProviderConfig provider = new AIModelProperties.ProviderConfig();
@@ -115,10 +119,10 @@ class InputRiskDetectorReplayTest {
         provider.setApiKey(System.getenv("BAILIAN_API_KEY"));
         provider.setEndpoints(Map.of("chat", "/compatible-mode/v1/chat/completions"));
         AIModelProperties.ModelCandidate candidate = new AIModelProperties.ModelCandidate();
-        candidate.setId("qwen3.8");
+        candidate.setId("qwen-open");
         candidate.setProvider("bailian");
-        candidate.setModel("qwen3.8-27b");
-        ModelTarget target = new ModelTarget("qwen3.8", candidate, provider, 120_000L);
+        candidate.setModel("qwen4-35b-a3b");
+        ModelTarget target = new ModelTarget("qwen-open", candidate, provider, 120_000L);
         return new LLMService() {
             @Override
             public String chat(ChatRequest request) {
