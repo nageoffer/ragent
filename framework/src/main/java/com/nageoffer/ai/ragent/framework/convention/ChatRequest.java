@@ -110,6 +110,16 @@ public class ChatRequest {
     private Boolean thinking;
 
     /**
+     * 可选：是否要求模型只输出一个 JSON 对象
+     * <p>
+     * 对应 OpenAI 兼容协议的 {@code response_format: {"type": "json_object"}}，由服务端约束输出是合法 JSON，
+     * 不约束字段结构；提示词里仍要写明 JSON 结构并出现“JSON”字样
+     * 为 {@code null} 或 {@code false} 时不发送，按模型默认的自由文本输出
+     * </p>
+     */
+    private Boolean jsonOutput;
+
+    /**
      * 可选：是否启用工具调用（Tool Calling / Function Calling）
      * <p>
      * 当前预留字段，方便后续扩展为带工具调用能力的对话请求：
