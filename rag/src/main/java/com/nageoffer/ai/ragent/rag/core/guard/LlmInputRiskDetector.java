@@ -44,9 +44,10 @@ import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.INPUT_RISK_REVIEW
 public class LlmInputRiskDetector implements InputRiskDetector {
 
     /**
-     * 输出只有 {"risks":[...]}，留余量即可；截断会得到非法 JSON，按故障处理
+     * 通常只输出 {"risks":[...]}，十个 token 以内；JSON 模式只保证合法、不限字段，qwen4 偶尔附一段理由，实测最长 96 个 token
+     * 截断会得到非法 JSON，按故障处理，所以给足余量
      */
-    private static final int MAX_TOKENS = 100;
+    private static final int MAX_TOKENS = 300;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -62,9 +63,11 @@ public class LlmInputRiskDetector implements InputRiskDetector {
                 .temperature(0D)
                 .maxTokens(MAX_TOKENS)
                 .thinking(false)
+                // 只靠提示词约束时，qwen4 偶尔先写一段分析再给结论，整段解析不成 JSON；由服务端约束只出 JSON
+                .jsonOutput(true)
                 .build();
         // fast 档首选 qwen-flash 会把询问规则和后果的正常咨询判成违规（实网回放每句 10 次误拦 1–5 次），
-        // standard 档首选 qwen3.8 同一组回放无误判；fast 档另有检索改写、入库加工等共用，不整档换模型
+        // standard 档首选 qwen4 回放无误判；fast 档另有检索改写、入库加工等共用，不整档换模型
         return parse(llmService.chat(request, Tier.STANDARD));
     }
 

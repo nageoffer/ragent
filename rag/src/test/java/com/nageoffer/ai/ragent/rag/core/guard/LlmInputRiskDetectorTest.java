@@ -62,6 +62,7 @@ class LlmInputRiskDetectorTest {
 
         ChatRequest request = captureRequest();
         assertThat(request.getThinking()).isFalse();
+        assertThat(request.getJsonOutput()).isTrue();
         assertThat(request.getTemperature()).isZero();
         List<ChatMessage> messages = request.getMessages();
         assertThat(messages).extracting(ChatMessage::getRole).containsExactly(ChatMessage.Role.SYSTEM, ChatMessage.Role.USER);
