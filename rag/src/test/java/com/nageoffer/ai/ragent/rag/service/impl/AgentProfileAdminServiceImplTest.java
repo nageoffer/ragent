@@ -42,6 +42,11 @@ import static org.mockito.Mockito.when;
 
 class AgentProfileAdminServiceImplTest {
 
+    private static final String KNOWLEDGE_TOOL_HINT =
+            "告诉主 Agent 什么时候查知识库、如何提问，以及如何根据返回的资料原文作答；资料不够时能不能用通用知识补答，写在「Agent人设」里";
+    private static final String KB_ANSWER_HINT =
+            "WorkFlow 查到资料后，默认用这段提示词生成答案；整轮检索筛选后只剩一个适用的知识库意图、且它配了专用模板时，改用该意图的模板";
+
     private final AgentProfileMapper profileMapper = mock(AgentProfileMapper.class);
     private final AgentPromptCacheManager cacheManager = mock(AgentPromptCacheManager.class);
     private final AgentPromptResolver promptResolver = mock(AgentPromptResolver.class);
@@ -73,10 +78,10 @@ class AgentProfileAdminServiceImplTest {
     }
 
     /**
-     * Agent 下 KB_ANSWER 列出并标为不生效，原因里指明改哪两个槽位，已填内容照常可见
+     * Agent 下知识库工具声明生效；KB_ANSWER 列出并标为不生效，原因里指明改哪两个槽位，已填内容照常可见
      */
     @Test
-    void listsKbAnswerAsInactiveUnderAgent() {
+    void listsKnowledgeSlotsUnderAgent() {
         when(profileMapper.selectById("agent-b")).thenReturn(AgentProfileDO.builder().id("agent-b").builtin(0).build());
         when(promptResolver.loadOwnPrompts("agent-b")).thenReturn(Map.of(AgentPromptSlot.KB_ANSWER.name(), "旧的合成要求"));
         orchestration.setType("agent");
@@ -84,11 +89,47 @@ class AgentProfileAdminServiceImplTest {
         AgentPromptConfigVO config = service.loadPrompts("agent-b");
 
         assertThat(config.getSlots()).hasSize(AgentPromptSlot.values().length);
-        AgentPromptConfigVO.Slot kbAnswer = config.getSlots().stream()
-                .filter(slot -> AgentPromptSlot.KB_ANSWER.name().equals(slot.getSlotKey()))
-                .findFirst().orElseThrow();
+        AgentPromptConfigVO.Slot toolDescription = findSlot(config, AgentPromptSlot.KNOWLEDGE_TOOL_DESCRIPTION);
+        assertThat(toolDescription.getDisplayName()).isEqualTo("知识库工具声明");
+        assertThat(toolDescription.getEffective()).isTrue();
+        assertThat(toolDescription.getInactiveReason()).isNull();
+        assertThat(toolDescription.getEditorHint()).isEqualTo(KNOWLEDGE_TOOL_HINT);
+
+        AgentPromptConfigVO.Slot kbAnswer = findSlot(config, AgentPromptSlot.KB_ANSWER);
+        assertThat(kbAnswer.getDisplayName()).isEqualTo("知识库应答");
         assertThat(kbAnswer.getEffective()).isFalse();
-        assertThat(kbAnswer.getInactiveReason()).contains("「知识库问答」", "「Agent人设」");
+        assertThat(kbAnswer.getInactiveReason()).contains("「知识库工具声明」", "「Agent人设」");
+        assertThat(kbAnswer.getEditorHint()).isEqualTo(KB_ANSWER_HINT);
         assertThat(kbAnswer.getContent()).isEqualTo("旧的合成要求");
+    }
+
+    /**
+     * WorkFlow 下名称与写法提醒不变，生效状态与 Agent 相反
+     */
+    @Test
+    void listsKnowledgeSlotsUnderWorkflow() {
+        when(profileMapper.selectById("agent-b")).thenReturn(AgentProfileDO.builder().id("agent-b").builtin(0).build());
+        when(promptResolver.loadOwnPrompts("agent-b")).thenReturn(Map.of());
+        orchestration.setType("workflow");
+
+        AgentPromptConfigVO config = service.loadPrompts("agent-b");
+
+        AgentPromptConfigVO.Slot toolDescription = findSlot(config, AgentPromptSlot.KNOWLEDGE_TOOL_DESCRIPTION);
+        assertThat(toolDescription.getDisplayName()).isEqualTo("知识库工具声明");
+        assertThat(toolDescription.getEffective()).isFalse();
+        assertThat(toolDescription.getInactiveReason()).isEqualTo("WorkFlow 模式不注册原生知识库工具");
+        assertThat(toolDescription.getEditorHint()).isEqualTo(KNOWLEDGE_TOOL_HINT);
+
+        AgentPromptConfigVO.Slot kbAnswer = findSlot(config, AgentPromptSlot.KB_ANSWER);
+        assertThat(kbAnswer.getDisplayName()).isEqualTo("知识库应答");
+        assertThat(kbAnswer.getEffective()).isTrue();
+        assertThat(kbAnswer.getInactiveReason()).isNull();
+        assertThat(kbAnswer.getEditorHint()).isEqualTo(KB_ANSWER_HINT);
+    }
+
+    private static AgentPromptConfigVO.Slot findSlot(AgentPromptConfigVO config, AgentPromptSlot target) {
+        return config.getSlots().stream()
+                .filter(slot -> target.name().equals(slot.getSlotKey()))
+                .findFirst().orElseThrow();
     }
 }

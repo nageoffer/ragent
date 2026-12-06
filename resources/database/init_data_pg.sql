@@ -293,7 +293,7 @@ VALUES ('2001523723396309021', '2001523723396309001', 'AGENT_MEMORY_TOOL_DESCRIP
 
 
 
--- 知识库应答（WorkFlow 与 Agent 模式均生效）
+-- 知识库应答（仅 WorkFlow 生效，检索到资料后生成答案；Agent 模式由主 Agent 读知识库工具返回的资料原文作答）
 INSERT INTO t_agent_prompt (id, agent_id, slot_key, content, create_time, update_time, deleted)
 VALUES ('2001523723396309014', '2001523723396309001', 'KB_ANSWER', $prompt$# 角色与目标
 
