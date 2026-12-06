@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.agent.service.handler;
 
+import com.nageoffer.ai.ragent.agent.confirm.AgentConfirmPreviews;
 import com.nageoffer.ai.ragent.agent.dto.AgentBlock;
 import com.nageoffer.ai.ragent.agent.dto.AgentCompletionPayload;
 import com.nageoffer.ai.ragent.agent.dto.AgentConfirmField;
@@ -701,6 +702,42 @@ class AgentStreamEventBridgeTest {
                         tuple("leaveType", "假期类型", "年假"),
                         tuple("reason", "请假事由", "回老家"),
                         tuple("note", "note", "模型多给的"));
+    }
+
+    /**
+     * 有确认卡预览的接在原始参数之后，入参顺序不同也能对上
+     */
+    @Test
+    void shouldAppendConfirmPreviewAfterRawArguments() {
+        AgentConfirmPreviews previews = new AgentConfirmPreviews();
+        previews.record("leave_submit", Map.of("leaveType", "年假", "reason", "回老家"), List.of(
+                AgentConfirmField.builder().name("preview.1").label("剩余年假").value("5 天").build()));
+        AgentStreamEventBridge labeled = AgentStreamEventBridge.builder()
+                .runHandle(new AgentRunHandle(TASK_ID, sender, taskManager, facts, null))
+                .conversationService(conversationService)
+                .catalog(leaveCatalog())
+                .conversationId(CONVERSATION_ID)
+                .userId(USER_ID)
+                .title("会话标题")
+                .replyToMessageId("m-3003")
+                .clock(clock)
+                .facts(facts)
+                .previews(previews)
+                .build();
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("reason", "回老家");
+        input.put("leaveType", "年假");
+
+        labeled.onEvent(new RequireUserConfirmEvent("r-1", List.of(
+                ToolUseBlock.builder().id("call-1").name("leave_submit").input(input).build())));
+        labeled.onComplete();
+
+        assertThat(capturedBlocks().get(0).getCalls().get(0).getFields())
+                .extracting(AgentConfirmField::getName, AgentConfirmField::getLabel, AgentConfirmField::getValue)
+                .containsExactly(
+                        tuple("leaveType", "假期类型", "年假"),
+                        tuple("reason", "请假事由", "回老家"),
+                        tuple("preview.1", "剩余年假", "5 天"));
     }
 
     private ResolvedCatalog leaveCatalog() {

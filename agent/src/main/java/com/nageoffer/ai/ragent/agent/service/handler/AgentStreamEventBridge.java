@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.agent.service.handler;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
+import com.nageoffer.ai.ragent.agent.confirm.AgentConfirmPreviews;
 import com.nageoffer.ai.ragent.agent.dto.AgentBlock;
 import com.nageoffer.ai.ragent.agent.dto.AgentCompletionPayload;
 import com.nageoffer.ai.ragent.agent.dto.AgentConfirmCall;
@@ -108,6 +109,11 @@ public class AgentStreamEventBridge {
      */
     private final AgentToolExecutionFacts facts;
 
+    /**
+     * 确认卡预览，权限检查时写入；为空表示本次运行不补预览字段
+     */
+    private final AgentConfirmPreviews previews;
+
     private final Object stateLock = new Object();
 
     /**
@@ -138,7 +144,8 @@ public class AgentStreamEventBridge {
     @Builder
     public AgentStreamEventBridge(AgentRunHandle runHandle, AgentConversationService conversationService,
                                   ResolvedCatalog catalog, String conversationId, String userId, String title,
-                                  String replyToMessageId, Clock clock, AgentToolExecutionFacts facts) {
+                                  String replyToMessageId, Clock clock, AgentToolExecutionFacts facts,
+                                  AgentConfirmPreviews previews) {
         this.runHandle = runHandle;
         this.sender = runHandle.getSender();
         this.conversationService = conversationService;
@@ -149,6 +156,7 @@ public class AgentStreamEventBridge {
         this.replyToMessageId = replyToMessageId;
         this.clock = clock;
         this.facts = facts;
+        this.previews = previews;
     }
 
     public void onEvent(AgentEvent event) {
@@ -316,9 +324,20 @@ public class AgentStreamEventBridge {
     }
 
     /**
-     * 字段按 schema 声明序排列，schema 未声明的附在后面，确保所有参数可见
+     * 字段按 schema 声明序排列，schema 未声明的附在后面，确保所有参数可见；有确认卡预览的接在原始参数之后
      */
     private List<AgentConfirmField> toConfirmFields(String toolName, Map<String, Object> input) {
+        List<AgentConfirmField> preview = previews == null ? List.of() : previews.fieldsOf(toolName, input);
+        List<AgentConfirmField> raw = rawConfirmFields(toolName, input);
+        if (preview.isEmpty()) {
+            return raw;
+        }
+        List<AgentConfirmField> fields = new ArrayList<>(raw == null ? List.of() : raw);
+        fields.addAll(preview);
+        return fields;
+    }
+
+    private List<AgentConfirmField> rawConfirmFields(String toolName, Map<String, Object> input) {
         if (input == null || input.isEmpty()) {
             return null;
         }

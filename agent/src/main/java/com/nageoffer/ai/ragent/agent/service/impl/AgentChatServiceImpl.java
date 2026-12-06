@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.agent.service.impl;
 
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
+import com.nageoffer.ai.ragent.agent.confirm.AgentConfirmPreviews;
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
 import com.nageoffer.ai.ragent.agent.config.ReActAgentProvider;
 import com.nageoffer.ai.ragent.agent.config.ReActAgentProvider.ActiveAgent;
@@ -231,15 +232,17 @@ public class AgentChatServiceImpl implements AgentChatService {
         // 事实源：桥、上下文与句柄共用，ID 与时刻只在这里产生
         Clock clock = Clock.systemDefaultZone();
         AgentToolExecutionFacts facts = new AgentToolExecutionFacts(taskId, clock);
+        // 确认卡预览：权限检查时写入，弹卡时桥读出
+        AgentConfirmPreviews previews = new AgentConfirmPreviews();
         // 上下文传到底，中断时句柄从这里取根 span
-        RuntimeContext runtimeContext = buildRuntimeContext(scope, facts);
+        RuntimeContext runtimeContext = buildRuntimeContext(scope, facts, previews);
         SseEmitterSender sender = new SseEmitterSender(scope.emitter());
         AgentRunHandle runHandle = new AgentRunHandle(taskId, sender, taskManager, facts, runtimeContext);
         bindReleaseHooks(runHandle, agent, scope);
         try {
             bindEmitterLifecycle(scope.emitter(), runHandle, taskId);
             sender.sendEvent(AgentSSEEventType.META.value(), new AgentMetaPayload(conversationId, taskId));
-            AgentStreamEventBridge bridge = buildBridge(activeAgent, scope, runHandle, facts, clock);
+            AgentStreamEventBridge bridge = buildBridge(activeAgent, scope, runHandle, facts, previews, clock);
             taskManager.register(taskId, userId, bridge::finishCancelledStream);
             // 预埋取消标记会让 register 当场跑完收尾，此时不再启动 Agent
             if (runHandle.isSettled()) {
@@ -290,7 +293,8 @@ public class AgentChatServiceImpl implements AgentChatService {
      * 组装事件，agent 和 catalog 从同一个 ActiveAgent 取出，保证展示名一致
      */
     private AgentStreamEventBridge buildBridge(ActiveAgent activeAgent, RunScope scope, AgentRunHandle runHandle,
-                                               AgentToolExecutionFacts facts, Clock clock) {
+                                               AgentToolExecutionFacts facts, AgentConfirmPreviews previews,
+                                               Clock clock) {
         return AgentStreamEventBridge.builder()
                 .runHandle(runHandle)
                 .conversationService(conversationService)
@@ -301,6 +305,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                 .replyToMessageId(scope.replyToMessageId())
                 .clock(clock)
                 .facts(facts)
+                .previews(previews)
                 .build();
     }
 
@@ -319,13 +324,15 @@ public class AgentChatServiceImpl implements AgentChatService {
     /**
      * 事实源在构建时就位，中间件从上下文取它；其余 key 建完再 put——底层 ConcurrentHashMap 不接受 null
      */
-    private static RuntimeContext buildRuntimeContext(RunScope scope, AgentToolExecutionFacts facts) {
+    private static RuntimeContext buildRuntimeContext(RunScope scope, AgentToolExecutionFacts facts,
+                                                      AgentConfirmPreviews previews) {
         RuntimeContext runtimeContext = RuntimeContext.builder()
                 .userId(scope.userId())
                 .sessionId(scope.conversationId())
                 .put(McpMeta.class, new McpMeta(AgentMcpMeta.ofUser(scope.userId())))
                 .put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts)
                 .build();
+        runtimeContext.put(AgentConfirmPreviews.RUNTIME_CONTEXT_KEY, previews);
         runtimeContext.put(AgentTraceContextKeys.TASK_ID, scope.taskId());
         runtimeContext.put(AgentTraceContextKeys.REPLY_TO_MESSAGE_ID, scope.replyToMessageId());
         runtimeContext.put(AgentTraceContextKeys.CONFIRM_MESSAGE_ID, scope.confirmMessageId());
