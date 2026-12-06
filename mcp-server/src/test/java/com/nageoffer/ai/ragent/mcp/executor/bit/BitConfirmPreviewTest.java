@@ -75,7 +75,7 @@ class BitConfirmPreviewTest {
     }
 
     @Test
-    void createPreviewNumbersLinesAndOmitsCouponWhenNone() {
+    void createPreviewNumbersLinesAndSaysCouponUnusedWhenNone() {
         BitOrderCreateMcpExecutor.Quote quote = new BitOrderCreateMcpExecutor.Quote(null,
                 List.of(line("A", "表带", "379.00", 2), line("B", "保护壳", "399.00", 1)),
                 new BigDecimal("1157.00"), BigDecimal.ZERO, null,
@@ -83,8 +83,8 @@ class BitConfirmPreviewTest {
         List<PreviewField> fields = BitOrderCreateMcpExecutor.previewFields(quote);
         assertEquals("商品 1", fields.get(0).label());
         assertEquals("商品 2", fields.get(1).label());
-        assertEquals(new PreviewField("预计实付", "1157.00"), fields.get(3));
-        assertTrue(fields.stream().noneMatch(field -> field.label().equals("优惠券")));
+        assertEquals(new PreviewField("优惠券", "未使用"), fields.get(3));
+        assertEquals(new PreviewField("预计实付", "1157.00"), fields.get(4));
     }
 
     @Test

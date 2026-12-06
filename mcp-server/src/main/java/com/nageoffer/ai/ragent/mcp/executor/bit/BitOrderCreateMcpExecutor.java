@@ -70,6 +70,7 @@ import static com.nageoffer.ai.ragent.mcp.executor.McpToolSchema.string;
 public class BitOrderCreateMcpExecutor {
 
     private static final String TOOL_ID = "create_order";
+    static final String COUPON_UNUSED = "未使用";
 
     private final CartMapper cartMapper;
     private final ProductSkuMapper productSkuMapper;
@@ -302,7 +303,7 @@ public class BitOrderCreateMcpExecutor {
     }
 
     /**
-     * 确认卡上追加的预览字段：商品逐行、合计、券、预计实付、收货信息；不成立时只给一行原因
+     * 确认卡上追加的预览字段：商品逐行、合计、券（没用券写明未使用）、预计实付、收货信息；不成立时只给一行原因
      * <p>
      * 卡片直接展示给下单用户本人，地址按订单数据写全，手机号照常打码
      */
@@ -320,9 +321,9 @@ public class BitOrderCreateMcpExecutor {
                             line.getQuantity(), BitToolSupport.money(line.getPrice()))));
         }
         fields.add(new McpToolResults.PreviewField("商品合计", BitToolSupport.money(quote.total())));
-        if (quote.couponLabel() != null) {
-            fields.add(new McpToolResults.PreviewField("优惠券", quote.couponLabel()));
-        }
+        // 没用券也写明，批准前看得出这单不用券；不写成“没有可用券”，有没有可用券要看券包试算
+        fields.add(new McpToolResults.PreviewField("优惠券",
+                quote.couponLabel() != null ? quote.couponLabel() : COUPON_UNUSED));
         fields.add(new McpToolResults.PreviewField("预计实付", BitToolSupport.money(quote.payAmount())));
         Receiver receiver = quote.receiver();
         fields.add(new McpToolResults.PreviewField("收货信息", String.format("%s / %s / %s",
