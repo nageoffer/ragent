@@ -76,7 +76,7 @@ public class KeywordSearchChannel implements SearchChannel {
                 return emptyResult(System.currentTimeMillis() - startTime);
             }
 
-            String question = context.getMainQuestion();
+            String question = context.getQuestion();
             ScopeQuota quota = ScopeQuota.split(scope, context.getBudget().recallBudget(), supplementRatio());
             // 补充路失败必须只损失自己：它拿到的是兜底名额，而 join() 抛出会让已经取回的命中库证据
             // 一起被通道级 catch 丢掉。当前 ES 实现恰好自己吞了异常，但那是实现的偶然、不是通道的保证

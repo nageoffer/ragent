@@ -47,8 +47,7 @@ public class RAGConstant {
     public static final double INTENT_MIN_SCORE = 0.35;
 
     /**
-     * 单次查询最多参与的意图数量上限
-     * 防止拉取过多 Collection 导致性能问题
+     * 每道子问题最多保留的意图数量
      */
     public static final int MAX_INTENT_COUNT = 3;
 
@@ -78,6 +77,17 @@ public class RAGConstant {
      * 用于边界 case 时调 LLM 二次确认是否存在品类歧义
      */
     public static final String GUIDANCE_AMBIGUITY_CHECK_PROMPT_PATH = "prompt/guidance-ambiguity-check.st";
+
+    /**
+     * 用户输入审核规则，所有助手共用，不进提示词槽位
+     * 全文没有占位符：待审原文由代码序列化成 JSON 放进用户消息
+     */
+    public static final String INPUT_RISK_REVIEW_PROMPT_PATH = "prompt/input-risk-review.st";
+
+    /**
+     * Jev 输入审核的 Noul 命题，每个风险类别三段 section：-instructions / -true / -false
+     */
+    public static final String INPUT_RISK_JEV_PROMPT_PATH = "prompt/input-risk-jev.st";
 
 
     /**

@@ -23,6 +23,7 @@ import com.nageoffer.ai.ragent.agent.controller.vo.SystemSettingsVO.AISettings;
 import com.nageoffer.ai.ragent.agent.controller.vo.SystemSettingsVO.BackendSettings;
 import com.nageoffer.ai.ragent.agent.controller.vo.SystemSettingsVO.SearchSettings;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
 import com.nageoffer.ai.ragent.agent.trace.AgentTraceProperties;
 import com.nageoffer.ai.ragent.framework.convention.Result;
 import com.nageoffer.ai.ragent.framework.web.Results;
@@ -61,6 +62,7 @@ public class SystemSettingsController {
     private final AgentProperties agentProperties;
     private final AgentMemoryProperties agentMemoryProperties;
     private final AgentTraceProperties agentTraceProperties;
+    private final AgentSkillProperties agentSkillProperties;
     private final OrchestrationProperties orchestrationProperties;
     private final RagStorageProperties ragStorageProperties;
     private final KeywordProperties keywordProperties;
@@ -114,7 +116,7 @@ public class SystemSettingsController {
                         List.copyOf(agentMemoryProperties.getEvictableTools()),
                         agentMemoryProperties.resolveTrimTriggerChars(), agentMemoryProperties.resolveCompactTriggerChars(),
                         agentMemoryProperties.resolveKeepRecentChars(), agentMemoryProperties.resolveSummaryTargetChars()),
-                agentTraceProperties.isEnabled());
+                agentTraceProperties.isEnabled(), agentSkillProperties.isResident());
     }
 
     private BackendSettings toBackendSettings() {

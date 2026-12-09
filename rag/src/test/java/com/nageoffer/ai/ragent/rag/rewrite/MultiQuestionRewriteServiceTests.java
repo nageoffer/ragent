@@ -39,7 +39,7 @@ public class MultiQuestionRewriteServiceTests {
     public void shouldReturnRewriteAndSubQuestions() {
         String question = "你好呀，淘宝和天猫数据安全怎么做的？";
 
-        RewriteResult result = multiQuestionRewriteService.rewriteWithSplit(question);
+        RewriteResult result = multiQuestionRewriteService.rewriteWithSplit(question, List.of());
 
         Assertions.assertNotNull(result);
         Assertions.assertNotNull(result.rewrittenQuestion());

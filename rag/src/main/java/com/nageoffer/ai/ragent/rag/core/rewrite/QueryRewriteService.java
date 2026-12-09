@@ -27,27 +27,11 @@ import java.util.List;
 public interface QueryRewriteService {
 
     /**
-     * 将用户问题改写为适合向量 / 关键字检索的简洁查询
+     * 改写 + 拆分多问句，结合会话历史消解指代
      *
      * @param userQuestion 原始用户问题
-     * @return 改写后的检索查询（如果改写失败，则回退原问题）
+     * @param history      会话历史，无历史时传空列表
+     * @return 改写后的问题与子问题列表（改写失败时回退为归一化后的原问题）
      */
-    String rewrite(String userQuestion);
-
-    /**
-     * 可选：改写 + 拆分多问句
-     * 默认实现仅返回改写结果并将其作为单个子问题
-     */
-    default RewriteResult rewriteWithSplit(String userQuestion) {
-        String rewritten = rewrite(userQuestion);
-        return new RewriteResult(rewritten, List.of(rewritten));
-    }
-
-    /**
-     * 可选：改写 + 拆分多问句，支持会话历史
-     * 默认实现忽略历史，回退到基础改写逻辑
-     */
-    default RewriteResult rewriteWithSplit(String userQuestion, List<ChatMessage> history) {
-        return rewriteWithSplit(userQuestion);
-    }
+    RewriteResult rewriteWithSplit(String userQuestion, List<ChatMessage> history);
 }

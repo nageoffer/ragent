@@ -107,7 +107,7 @@ class GraphSearchChannelTest {
         stub(evidences("m", 0, 30), evidences("u", 30, 2));
 
         SearchContext context = SearchContext.builder()
-                .originalQuestion("报销发票贴哪张表？")
+                .question("报销发票贴哪张表？")
                 .budget(PRODUCTION_BUDGET)
                 .retrievalScope(RetrievalScope.global(0.3, List.of("kb-finance", "kb-hr")))
                 .build();
@@ -134,7 +134,7 @@ class GraphSearchChannelTest {
         // 回归：空集在图谱结果侧被读作「不过滤」即查全图，会把已删知识库在图上的残留当证据返回，
         // 而向量与关键词在同一状态下都是跳过——同一份作用域三条通道语义相反
         SearchContext context = SearchContext.builder()
-                .originalQuestion("报销发票贴哪张表？")
+                .question("报销发票贴哪张表？")
                 .budget(PRODUCTION_BUDGET)
                 .retrievalScope(RetrievalScope.global(0.0, List.of()))
                 .build();
@@ -158,7 +158,7 @@ class GraphSearchChannelTest {
                 .score(0.9)
                 .build();
         return SearchContext.builder()
-                .originalQuestion("报销发票贴哪张表？")
+                .question("报销发票贴哪张表？")
                 .budget(PRODUCTION_BUDGET)
                 .retrievalScope(new RetrievalScope(
                         true, 0.9, List.of(intent), List.of("kb-finance"), List.of("kb-hr")))

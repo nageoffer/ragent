@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.agent.memory;
 
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +26,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nageoffer.ai.ragent.agent.config.AgentProperties;
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
 import com.nageoffer.ai.ragent.agent.dao.entity.AgentMessageDO;
+import com.nageoffer.ai.ragent.agent.trace.AgentMemoryJudgeTracer;
+import com.nageoffer.ai.ragent.agent.trace.RagentAttributes;
 import com.nageoffer.ai.ragent.infra.enums.ModelProvider;
 import com.nageoffer.ai.ragent.infra.util.LLMResponseCleaner;
 import com.nageoffer.ai.ragent.rag.core.prompt.AgentPromptResolver;
@@ -75,7 +78,7 @@ public class AgentMemoryJudge {
                                            List<AgentMessageDO> background, List<AgentMessageDO> later) {
         FlushInput input = new FlushInput(existing, toViews(background), toView(request), toViews(later));
         List<AgentMessageDO> sourceMessages = List.of(request);
-        String raw = ask(input);
+        String raw = ask(input, RagentAttributes.PURPOSE_MEMORY_JUDGE_FLUSH, request);
         return parse(raw, sourceMessages);
     }
 
@@ -89,15 +92,17 @@ public class AgentMemoryJudge {
     public AgentMemoryJudgement judgeBackground(List<AgentMemoryItem> existing, List<AgentMessageDO> messages,
                                                 List<AgentMessageDO> background) {
         LearnInput input = new LearnInput(existing, toViews(background), toViews(messages));
-        String raw = ask(input);
+        String raw = ask(input, RagentAttributes.PURPOSE_MEMORY_JUDGE_BACKGROUND, CollUtil.getLast(messages));
         return parse(raw, messages);
     }
 
     /**
      * 问模型：规则作系统消息、材料序列化后作用户消息，返回模型最终回答的原文；失败一律抛出，由调用方按失败处理
      * 原文只取正文，思考内容是单独的块，不混进来
+     *
+     * @param anchor 追踪节点的用户与会话从这条发言取
      */
-    private String ask(Object input) {
+    private String ask(Object input, String purpose, AgentMessageDO anchor) {
         String prompt = agentPromptResolver.render(
                 AgentPromptSlot.AGENT_MEMORY_EXTRACTION,
                 Map.of("memory_max_chars", String.valueOf(memoryProperties.resolveMemoryMaxChars()))
@@ -110,10 +115,12 @@ public class AgentMemoryJudge {
                 Msg.builder().name("system").role(MsgRole.SYSTEM).textContent(prompt).build(),
                 Msg.builder().name("user").role(MsgRole.USER).textContent(userJson).build());
 
-        ChatResponse response = agentChatModel.stream(messages, null, buildOptions())
-                .singleOrEmpty()
-                .blockOptional()
-                .orElseThrow(() -> new IllegalStateException("长期记忆裁决返回为空"));
+        ChatResponse response = AgentMemoryJudgeTracer.trace(purpose,
+                anchor == null ? null : anchor.getUserId(), anchor == null ? null : anchor.getConversationId(),
+                agentChatModel, () -> agentChatModel.stream(messages, null, buildOptions())
+                        .singleOrEmpty()
+                        .blockOptional()
+                        .orElseThrow(() -> new IllegalStateException("长期记忆裁决返回为空")));
         String raw = Msg.builder().role(MsgRole.ASSISTANT).content(response.getContent()).build().getTextContent();
         // 解析之前先留原文：结束异常或解析失败时也看得到模型到底返回了什么
         log.info("长期记忆裁决原文:\n{}", prettyForLog(raw));

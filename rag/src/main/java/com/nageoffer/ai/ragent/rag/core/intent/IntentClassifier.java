@@ -34,7 +34,7 @@ public interface IntentClassifier {
      * 对所有叶子分类节点做意图识别
      *
      * @param question 用户问题
-     * @return 按 score 从高到低排序的节点打分列表
+     * @return 按 score 从高到低排序、同一节点至多一条的打分列表
      */
     List<NodeScore> classifyTargets(String question);
 }

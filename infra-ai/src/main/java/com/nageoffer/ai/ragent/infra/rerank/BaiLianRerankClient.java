@@ -30,7 +30,9 @@ import com.nageoffer.ai.ragent.infra.http.HttpResponseHelper;
 import com.nageoffer.ai.ragent.infra.http.ModelClientErrorType;
 import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
+import com.nageoffer.ai.ragent.infra.http.UpstreamError;
 import com.nageoffer.ai.ragent.infra.model.ModelTarget;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
@@ -79,7 +81,8 @@ public class BaiLianRerankClient implements RerankClient {
             return dedup;
         }
 
-        return doRerank(query, dedup, Math.min(topN, dedup.size()), target);
+        return ModelGenerationSpans.trace(ModelCapability.RERANK, target.candidate().getProvider(), target.candidate().getModel(),
+                () -> doRerank(query, dedup, Math.min(topN, dedup.size()), target));
     }
 
     private List<RetrievedChunk> doRerank(String query, List<RetrievedChunk> candidates, int topN, ModelTarget target) {
@@ -117,19 +120,15 @@ public class BaiLianRerankClient implements RerankClient {
         JsonObject respJson;
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                String body = HttpResponseHelper.readBody(response.body());
-                log.warn("{} rerank 请求失败: status={}, body={}", provider(), response.code(), body);
-                throw new ModelClientException(
-                        provider() + " rerank 请求失败: HTTP " + response.code(),
-                        ModelClientErrorType.fromHttpStatus(response.code()),
-                        response.code()
-                );
+                UpstreamError error = UpstreamError.read(response);
+                throw new ModelClientException(provider() + " rerank 请求失败: " + error, error.errorType(), response.code());
             }
             respJson = HttpResponseHelper.parseJson(response.body(), provider());
         } catch (IOException e) {
             throw new ModelClientException(provider() + " rerank 请求失败: " + e.getMessage(), ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         JsonObject output = requireOutput(respJson);
 
         JsonArray results = output.getAsJsonArray("results");

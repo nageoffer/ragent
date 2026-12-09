@@ -31,6 +31,7 @@ import com.nageoffer.ai.ragent.framework.trace.RagTraceNode;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.enums.Tier;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -63,27 +64,12 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
     private final PromptTemplateLoader promptTemplateLoader;
 
     @Override
-    @RagTraceNode(name = "query-rewrite", type = "REWRITE")
-    public String rewrite(String userQuestion) {
-        return rewriteWithSplit(userQuestion).rewrittenQuestion();
-    }
-
-    @Override
-    public RewriteResult rewriteWithSplit(String userQuestion) {
-        return rewriteWithSplit(userQuestion, List.of());
-    }
-
-    @Override
     @RagTraceNode(name = "query-rewrite-and-split", type = "REWRITE")
     public RewriteResult rewriteWithSplit(String userQuestion, List<ChatMessage> history) {
-        if (!ragConfigProperties.getQueryRewriteEnabled()) {
-            String normalized = queryTermMappingService.normalize(userQuestion);
-            List<String> subs = ruleBasedSplit(normalized);
-            return new RewriteResult(normalized, subs);
-        }
-
         String normalizedQuestion = queryTermMappingService.normalize(userQuestion);
-
+        if (!ragConfigProperties.getQueryRewriteEnabled()) {
+            return new RewriteResult(normalizedQuestion, ruleBasedSplit(normalizedQuestion));
+        }
         return callLLMRewriteAndSplit(normalizedQuestion, userQuestion, history);
     }
 
@@ -102,6 +88,7 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
             result = parsed != null ? parsed : fallback;
         } catch (Exception e) {
             log.warn("查询改写 LLM 调用失败，使用归一化问题兜底", e);
+            KnowledgeSearchSpans.markFailed(e);
             result = fallback;
         }
 
@@ -112,6 +99,7 @@ public class MultiQuestionRewriteService implements QueryRewriteService {
                 改写结果：{}
                 子问题：{}
                 """, originalQuestion, normalizedQuestion, result.rewrittenQuestion(), result.subQuestions());
+        KnowledgeSearchSpans.rewrite(result, result == fallback);
         return result;
     }
 

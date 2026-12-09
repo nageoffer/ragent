@@ -64,4 +64,9 @@ public class ProductSummaryResult {
     private Integer stock;
 
     private Integer skuCount;
+
+    /**
+     * 截断前符合条件的款数，每行相同
+     */
+    private Integer total;
 }

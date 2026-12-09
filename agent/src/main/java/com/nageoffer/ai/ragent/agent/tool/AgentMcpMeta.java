@@ -35,6 +35,11 @@ public final class AgentMcpMeta {
      */
     public static final String USER_ID_KEY = "com.nageoffer.ragent/userId";
 
+    /**
+     * 确认卡预览：工具定义的 _meta 里有它表示支持预览，调用的 _meta 里带它表示这次只预览不执行
+     */
+    public static final String CONFIRM_PREVIEW_KEY = "com.nageoffer.ragent/confirmPreview";
+
     public static Map<String, Object> ofUser(String userId) {
         return StrUtil.isBlank(userId)
                 ? Map.of()

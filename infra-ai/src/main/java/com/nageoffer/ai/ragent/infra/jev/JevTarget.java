@@ -21,9 +21,10 @@ package com.nageoffer.ai.ragent.infra.jev;
  * 解析好的 Jev 调用目标
  * 由 {@link JevClient#requireTarget()} 在启动期算一次，配置运行期不会变
  *
- * @param url    完整端点地址
- * @param apiKey 鉴权密钥
- * @param model  模型 ID
+ * @param url      完整端点地址
+ * @param apiKey   鉴权密钥
+ * @param model    模型 ID
+ * @param provider 配置里的供应商 ID，追踪里标明这笔调用由谁计费
  */
-public record JevTarget(String url, String apiKey, String model) {
+public record JevTarget(String url, String apiKey, String model, String provider) {
 }

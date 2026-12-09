@@ -19,7 +19,6 @@ package com.nageoffer.ai.ragent.rag.service.pipeline;
 
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.chat.StreamCallback;
-import com.nageoffer.ai.ragent.rag.core.guidance.GuidanceDecision;
 import com.nageoffer.ai.ragent.rag.core.guidance.IntentGuidanceService;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentResolver;
 import com.nageoffer.ai.ragent.rag.core.memory.ConversationMemoryService;
@@ -44,6 +43,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -99,7 +99,7 @@ class StreamChatPipelineTest {
         when(memoryService.append(any(), any(), any())).thenReturn("message-1");
         when(queryRewriteService.rewriteWithSplit("原问题", List.of())).thenReturn(rewriteResult);
         when(intentResolver.resolve(rewriteResult)).thenReturn(subIntents);
-        when(guidanceService.detectAmbiguity("改写问题", subIntents)).thenReturn(GuidanceDecision.none());
+        when(guidanceService.detectAmbiguity("改写问题", subIntents)).thenReturn(Optional.empty());
         when(intentResolver.isSystemOnly(anyList())).thenReturn(false);
         when(retrievalEngine.retrieve(subIntents)).thenReturn(retrievalContext);
         when(intentResolver.mergeKbIntents(subIntents)).thenReturn(List.of());

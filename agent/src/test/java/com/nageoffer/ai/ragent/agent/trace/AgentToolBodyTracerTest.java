@@ -101,6 +101,7 @@ class AgentToolBodyTracerTest {
         GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
@@ -252,14 +253,20 @@ class AgentToolBodyTracerTest {
     /**
      * 工具体 span 与根、轮次、批同一套身份键：LangFuse 不会把父节点的用户与会话回填给子节点，
      * 缺了这几把键就只能从 trace 逐层下钻，按消息或任务直接过滤 TOOL 一条都查不到
-     * 确认消息号首问没有，缺哪个跳哪个，不落空串
+     * 身份只写在根上，工具体建在中间件链之外，靠身份处理器沿父链抄下来；确认消息号首问没有，不落空串
      */
     @Test
     void shouldCarryIdentityKeysLikeEveryOtherSpan() {
         ctx.put(AgentTraceContextKeys.TASK_ID, "t-9001");
         ctx.put(AgentTraceContextKeys.REPLY_TO_MESSAGE_ID, "m-3003");
+        Span root = tracerProvider.get("test").spanBuilder("invoke_agent").startSpan();
+        AgentRunTracer.writeIdentity(root, ctx);
 
-        runUnderBatch(() -> trace("call-1", () -> Mono.just(success("call-1"))));
+        try (Scope ignored = root.makeCurrent()) {
+            runUnderBatch(() -> trace("call-1", () -> Mono.just(success("call-1"))));
+        } finally {
+            root.end();
+        }
 
         SpanData tool = toolSpan();
         assertThat(tool.getAttributes().get(AgentTraceAttributes.USER_ID)).isEqualTo("u-1001");

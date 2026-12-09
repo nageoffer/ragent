@@ -89,7 +89,8 @@ public class BitProductSearchMcpExecutor {
                         + "不要同时传 spuCodes（同时传时按款查），其余筛选条件不生效，已下架的也一起返回"))
                 .optional(string("category", "一级品类")
                         .options(CATEGORIES))
-                .optional(string("keyword", "关键词，在商品名、子品类、标签和卖点里模糊匹配"))
+                .optional(string("keyword", "关键词，在商品名、子品类、品牌、标签和卖点里按整串包含匹配，不拆词，"
+                        + "\"iPhone 17 保护壳\"匹配不到\"保护壳 (适用于 iPhone 17)\"；型号和商品类型分开传，如 keyword=iPhone 17、tags=保护壳"))
                 .optional(string("tags", "标签，多个用逗号分隔，需全部命中，如 长续航,大字体"))
                 .optional(number("minPrice", "价格下限，单位元"))
                 .optional(number("maxPrice", "价格上限，单位元"))
@@ -155,8 +156,9 @@ public class BitProductSearchMcpExecutor {
         if (spus.isEmpty()) {
             return "没有符合条件的商品，可以放宽价格区间或换个品类再试";
         }
+        int total = spus.get(0).getTotal();
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("【命中 %d 款】%s%n", spus.size(), describe(criteria)));
+        sb.append(String.format("%s%s%n", spuHeader(spus.size(), total), describe(criteria)));
         for (int i = 0; i < spus.size(); i++) {
             ProductSummaryResult spu = spus.get(i);
             sb.append(String.format("%n%d. %s（%s）%n", i + 1, spu.getName(), spu.getSpuCode()));
@@ -173,7 +175,20 @@ public class BitProductSearchMcpExecutor {
             sb.append(String.format("   卖点: %s%n",
                     spu.getSellingPoint() == null ? BitToolSupport.EMPTY_FIELD : spu.getSellingPoint()));
         }
+        if (total > spus.size()) {
+            sb.append(String.format("%n（其余 %d 款未列出：设备排在配件前，同类按上面的价格顺序；可加品类、价格区间或换更具体的关键词再查）%n",
+                    total - spus.size()));
+        }
         return sb.toString().trim();
+    }
+
+    /**
+     * 总数和列出的款数一起报：只报列出的条数，模型会把截断后的结果当成全部
+     */
+    static String spuHeader(int listed, int total) {
+        return listed >= total
+                ? String.format("【命中 %d 款】", listed)
+                : String.format("【共 %d 款，列出前 %d 款】", total, listed);
     }
 
     private String renderSkus(Criteria criteria, List<SkuDetailResult> skus) {

@@ -1,0 +1,1 @@
+{"id":"chatcmpl-6b07e85e008f318c5ba36ce8","object":"chat.completion.chunk","created":1795680350,"model":"kimi-k3.1-pro","choices":[],"usage":{"prompt_tokens":2687,"completion_tokens":64,"total_tokens":2751,"cached_tokens":2560,"completion_tokens_details":{"reasoning_tokens":64},"prompt_tokens_details":{"cached_tokens":2560,"cache_write_tokens":0}}}

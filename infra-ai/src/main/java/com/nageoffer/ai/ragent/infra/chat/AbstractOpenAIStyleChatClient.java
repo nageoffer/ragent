@@ -32,7 +32,9 @@ import com.nageoffer.ai.ragent.infra.http.HttpResponseHelper;
 import com.nageoffer.ai.ragent.infra.http.ModelClientErrorType;
 import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
+import com.nageoffer.ai.ragent.infra.http.UpstreamError;
 import com.nageoffer.ai.ragent.infra.model.ModelTarget;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -113,6 +115,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
     // ==================== 模板方法：同步调用 ====================
 
     protected String doChat(ChatRequest request, ModelTarget target) {
+        return ModelGenerationSpans.trace(ModelCapability.CHAT, target.candidate().getProvider(),
+                target.candidate().getModel(), () -> sendChat(request, target));
+    }
+
+    private String sendChat(ChatRequest request, ModelTarget target) {
         AIModelProperties.ProviderConfig provider = HttpResponseHelper.requireProvider(target, provider());
         if (requiresApiKey()) {
             HttpResponseHelper.requireApiKey(provider, provider());
@@ -128,13 +135,8 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         JsonObject respJson;
         try (Response response = httpCall.execute()) {
             if (!response.isSuccessful()) {
-                String body = HttpResponseHelper.readBody(response.body());
-                log.warn("{} 同步请求失败: status={}, body={}", provider(), response.code(), body);
-                throw new ModelClientException(
-                        provider() + " 同步请求失败: HTTP " + response.code(),
-                        ModelClientErrorType.fromHttpStatus(response.code()),
-                        response.code()
-                );
+                UpstreamError error = UpstreamError.read(response);
+                throw new ModelClientException(provider() + " 同步请求失败: " + error, error.errorType(), response.code());
             }
             respJson = HttpResponseHelper.parseJson(response.body(), provider());
         } catch (IOException e) {
@@ -143,6 +145,7 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                     ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         return extractChatContent(respJson);
     }
 
@@ -206,12 +209,8 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
     private void doStream(Call call, StreamCallback callback, AtomicBoolean cancelled, boolean reasoningEnabled) {
         try (Response response = call.execute()) {
             if (!response.isSuccessful()) {
-                String body = HttpResponseHelper.readBody(response.body());
-                throw new ModelClientException(
-                        provider() + " 流式请求失败: HTTP " + response.code() + " - " + body,
-                        ModelClientErrorType.fromHttpStatus(response.code()),
-                        response.code()
-                );
+                UpstreamError error = UpstreamError.read(response);
+                throw new ModelClientException(provider() + " 流式请求失败: " + error, error.errorType(), response.code());
             }
             ResponseBody body = response.body();
             BufferedSource source = body.source();
@@ -279,6 +278,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         }
         if (request.getMaxTokens() != null) {
             body.addProperty("max_tokens", request.getMaxTokens());
+        }
+        if (Boolean.TRUE.equals(request.getJsonOutput())) {
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_object");
+            body.add("response_format", format);
         }
 
         customizeRequestBody(body, request);

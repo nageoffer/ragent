@@ -30,6 +30,7 @@ import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchChannelResult;
 import com.nageoffer.ai.ragent.rag.core.retrieval.channel.SearchContext;
 import com.nageoffer.ai.ragent.rag.core.retrieval.postprocessor.SearchResultPostProcessor;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,6 +39,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -153,7 +155,12 @@ public class MultiChannelRetrievalEngine {
                             long startTime = System.currentTimeMillis();
                             try {
                                 log.info("执行检索通道：{}", channel.getName());
-                                return channel.search(context);
+                                return KnowledgeSearchSpans.trace(
+                                        "channel " + channel.getType().name().toLowerCase(Locale.ROOT), () -> {
+                                            SearchChannelResult result = channel.search(context);
+                                            KnowledgeSearchSpans.count(KnowledgeSearchSpans.CHUNK_COUNT, result.getChunks().size());
+                                            return result;
+                                        });
                             } catch (Exception e) {
                                 log.error("检索通道 {} 执行失败", channel.getName(), e);
                                 return channel.emptyResult(System.currentTimeMillis() - startTime);
@@ -204,13 +211,6 @@ public class MultiChannelRetrievalEngine {
                 .filter(processor -> processor.isEnabled(context))
                 .sorted(Comparator.comparingInt(SearchResultPostProcessor::getOrder))
                 .toList();
-
-        if (enabledProcessors.isEmpty()) {
-            log.warn("没有启用的后置处理器，直接返回原始结果");
-            return results.stream()
-                    .flatMap(r -> r.getChunks().stream())
-                    .collect(Collectors.toList());
-        }
 
         List<RetrievedChunk> chunks = results.stream()
                 .flatMap(r -> r.getChunks().stream())
@@ -272,14 +272,10 @@ public class MultiChannelRetrievalEngine {
      * 作用域在此处算一次挂进上下文，各通道只读不判，保证同一子问题内三条通道的检索范围一致
      */
     private SearchContext buildSearchContext(SubQuestionIntent subIntent, RetrievalBudget budget) {
-        List<SubQuestionIntent> subIntents = List.of(subIntent);
-        String question = subIntent.subQuestion();
-
         return SearchContext.builder()
-                .originalQuestion(question)
-                .rewrittenQuestion(question)
+                .question(subIntent.subQuestion())
                 .budget(budget)
-                .retrievalScope(retrievalScopeResolver.resolve(subIntents))
+                .retrievalScope(retrievalScopeResolver.resolve(subIntent))
                 .build();
     }
 }

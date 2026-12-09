@@ -18,6 +18,7 @@
 package com.nageoffer.ai.ragent.mcp.executor;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
@@ -25,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +43,13 @@ public final class McpToolResults {
      */
     public static final String META_USER_ID = "com.nageoffer.ragent/userId";
 
+    /**
+     * 确认卡预览：写在工具定义的 {@code _meta} 里表示这个写工具支持预览，写在调用的 {@code _meta} 里表示这次只预览、不写库
+     * <p>
+     * 只有 Agent 在弹确认卡之前会带这个标记，模型发起的调用不带；键名与 Agent 侧保持一致
+     */
+    public static final String META_CONFIRM_PREVIEW = "com.nageoffer.ragent/confirmPreview";
+
     private McpToolResults() {
     }
 
@@ -54,6 +63,43 @@ public final class McpToolResults {
         Map<String, Object> meta = request == null || request.meta() == null ? Map.of() : request.meta();
         Object value = meta.get(META_USER_ID);
         return value instanceof String userId && StrUtil.isNotBlank(userId) ? StrUtil.trim(userId) : null;
+    }
+
+    /**
+     * 这次调用是否只做确认卡预览
+     */
+    public static boolean preview(CallToolRequest request) {
+        Map<String, Object> meta = request == null || request.meta() == null ? Map.of() : request.meta();
+        return Boolean.TRUE.equals(meta.get(META_CONFIRM_PREVIEW));
+    }
+
+    /**
+     * 写在工具定义上的预览声明
+     */
+    public static Map<String, Object> previewDeclaration() {
+        return Map.of(META_CONFIRM_PREVIEW, true);
+    }
+
+    /**
+     * 预览结果：确认卡上按顺序追加显示的「标签：值」，JSON 形如 {"fields":[{"label":"…","value":"…"}]}
+     */
+    public static CallToolResult previewFields(List<PreviewField> fields) {
+        // record 的访问器不是 getter，逐项转成有序 Map 再序列化
+        List<Map<String, String>> rows = fields.stream()
+                .map(field -> {
+                    Map<String, String> row = new LinkedHashMap<>();
+                    row.put("label", field.label());
+                    row.put("value", field.value());
+                    return row;
+                })
+                .toList();
+        return success(JSONUtil.toJsonStr(Map.of("fields", rows)));
+    }
+
+    /**
+     * 确认卡上追加的一行
+     */
+    public record PreviewField(String label, String value) {
     }
 
     /**

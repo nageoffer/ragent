@@ -26,9 +26,9 @@ import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.intent.NodeScoreFilters;
 import com.nageoffer.ai.ragent.rag.core.prompt.ContextFormatter;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
-import com.nageoffer.ai.ragent.rag.dto.KbResult;
 import com.nageoffer.ai.ragent.rag.dto.RetrievalContext;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -41,6 +41,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.CONTEXT_FORMAT_PATH;
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.MULTI_CHANNEL_KEY;
@@ -75,17 +77,22 @@ public class RetrievalEngine {
                 searchProperties.getFusion().getRerankCandidateLimit(),
                 contextTopK
         );
-        List<CompletableFuture<SubQuestionContext>> tasks = subIntents.stream()
-                .map(intent -> CompletableFuture.supplyAsync(
+        List<CompletableFuture<SubQuestionContext>> tasks = IntStream.range(0, subIntents.size())
+                .mapToObj(index -> CompletableFuture.supplyAsync(
                         () -> {
+                            SubQuestionIntent intent = subIntents.get(index);
                             try {
-                                return buildSubQuestionContext(intent, budget);
+                                return KnowledgeSearchSpans.trace("retrieve #" + (index + 1), () -> {
+                                    SubQuestionContext context = retrieveSubQuestion(intent, budget);
+                                    KnowledgeSearchSpans.count(KnowledgeSearchSpans.CHUNK_COUNT, context.contextChunks().size());
+                                    return context;
+                                });
                             } catch (Exception e) {
                                 log.error("子问题上下文构建失败，降级为空上下文，question：{}", intent.subQuestion(), e);
-                                return new SubQuestionContext(
-                                        intent.subQuestion(), "", Map.of(),
-                                        KnowledgeRetrievalResult.empty().eligibleIntentIds(
-                                                NodeScoreFilters.kb(intent.nodeScores())));
+                                Set<String> kbIntentIds = NodeScoreFilters.kb(intent.nodeScores()).stream()
+                                        .map(nodeScore -> nodeScore.getNode().getId())
+                                        .collect(Collectors.toSet());
+                                return new SubQuestionContext(intent.subQuestion(), "", Map.of(), kbIntentIds, List.of());
                             }
                         },
                         ragContextExecutor
@@ -97,17 +104,17 @@ public class RetrievalEngine {
 
         Map<String, List<RetrievedChunk>> mergedIntentChunks = new LinkedHashMap<>();
         Set<String> eligibleIntentIds = new LinkedHashSet<>();
+        List<RetrievedChunk> contextChunks = new ArrayList<>();
+        Set<String> evidencedIntentIds = new LinkedHashSet<>();
         for (SubQuestionContext context : contexts) {
             eligibleIntentIds.addAll(context.eligibleIntentIds());
-            if (CollUtil.isNotEmpty(context.intentChunks())) {
-                context.intentChunks().forEach((intentId, chunks) -> {
-                    if (CollUtil.isNotEmpty(chunks)) {
-                        mergedIntentChunks
-                                .computeIfAbsent(intentId, ignored -> new ArrayList<>())
-                                .addAll(chunks);
-                    }
-                });
+            contextChunks.addAll(context.contextChunks());
+            if (!context.contextChunks().isEmpty()) {
+                evidencedIntentIds.addAll(context.eligibleIntentIds());
             }
+            context.intentChunks().forEach((intentId, chunks) -> mergedIntentChunks
+                    .computeIfAbsent(intentId, ignored -> new ArrayList<>())
+                    .addAll(chunks));
         }
 
         String kbContext;
@@ -128,14 +135,9 @@ public class RetrievalEngine {
                 .kbContext(kbContext)
                 .intentChunks(mergedIntentChunks)
                 .eligibleIntentIds(Set.copyOf(eligibleIntentIds))
+                .contextChunks(List.copyOf(contextChunks))
+                .evidencedIntentIds(Set.copyOf(evidencedIntentIds))
                 .build();
-    }
-
-    private SubQuestionContext buildSubQuestionContext(SubQuestionIntent intent, RetrievalBudget budget) {
-        List<NodeScore> kbIntents = NodeScoreFilters.kb(intent.nodeScores());
-        KbResult kbResult = retrieveAndRerank(intent, kbIntents, budget);
-        return new SubQuestionContext(intent.subQuestion(), kbResult.groupedContext(),
-                kbResult.intentChunks(), kbResult.eligibleIntentIds());
     }
 
     private void appendSection(StringBuilder builder, int index, String question, String context) {
@@ -149,23 +151,35 @@ public class RetrievalEngine {
         )));
     }
 
-    private KbResult retrieveAndRerank(SubQuestionIntent intent, List<NodeScore> kbIntents, RetrievalBudget budget) {
+    private SubQuestionContext retrieveSubQuestion(SubQuestionIntent intent, RetrievalBudget budget) {
+        List<NodeScore> kbIntents = NodeScoreFilters.kb(intent.nodeScores());
         KnowledgeRetrievalResult retrievalResult = multiChannelRetrievalEngine.retrieveKnowledgeChannels(intent, budget);
         List<RetrievedChunk> chunks = retrievalResult.chunks();
         Set<String> eligibleIntentIds = retrievalResult.eligibleIntentIds(kbIntents);
         if (CollUtil.isEmpty(chunks)) {
-            return new KbResult("", Map.of(), eligibleIntentIds);
+            return new SubQuestionContext(intent.subQuestion(), "", Map.of(), eligibleIntentIds, List.of());
         }
 
-        Map<String, List<RetrievedChunk>> intentChunks = retrievalResult.groupByIntent(MULTI_CHANNEL_KEY);
-        String groupedContext = contextFormatter.formatKbContext(
-                kbIntents, eligibleIntentIds, chunks, budget.contextTopK());
-        return new KbResult(groupedContext, intentChunks, eligibleIntentIds);
+        List<RetrievedChunk> contextChunks = selectContextChunks(chunks, budget.contextTopK());
+        return new SubQuestionContext(intent.subQuestion(),
+                contextFormatter.formatKbContext(kbIntents, eligibleIntentIds, contextChunks),
+                retrievalResult.groupByIntent(MULTI_CHANNEL_KEY),
+                eligibleIntentIds,
+                contextChunks);
+    }
+
+    /**
+     * 截到 topK，WorkFlow 的上下文和 Agent 的资料共用这一份；关掉精排时候选池大于 topK
+     * 分片已在后置处理链第一步按分片键去重，之后各环节只排序和截断
+     */
+    private List<RetrievedChunk> selectContextChunks(List<RetrievedChunk> chunks, int topK) {
+        return chunks.stream().limit(topK > 0 ? topK : Long.MAX_VALUE).toList();
     }
 
     private record SubQuestionContext(String question,
                                       String kbContext,
                                       Map<String, List<RetrievedChunk>> intentChunks,
-                                      Set<String> eligibleIntentIds) {
+                                      Set<String> eligibleIntentIds,
+                                      List<RetrievedChunk> contextChunks) {
     }
 }

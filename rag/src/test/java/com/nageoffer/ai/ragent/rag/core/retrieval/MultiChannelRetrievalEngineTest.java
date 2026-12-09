@@ -151,7 +151,7 @@ class MultiChannelRetrievalEngineTest {
         properties.getChannels().setTimeoutMs(200);
         RetrievalScopeResolver resolver = mock(RetrievalScopeResolver.class);
         NodeScore candidate = intent("A", "kb-a");
-        when(resolver.resolve(anyList())).thenReturn(directedScope(
+        when(resolver.resolve(any(SubQuestionIntent.class))).thenReturn(directedScope(
                 List.of(candidate), List.of("kb-a"), List.of("kb-supplement")));
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -191,7 +191,7 @@ class MultiChannelRetrievalEngineTest {
                                                List<SearchResultPostProcessor> processors,
                                                RetrievalScope scope) {
         RetrievalScopeResolver resolver = mock(RetrievalScopeResolver.class);
-        when(resolver.resolve(anyList())).thenReturn(scope);
+        when(resolver.resolve(any(SubQuestionIntent.class))).thenReturn(scope);
         return new MultiChannelRetrievalEngine(
                 channels, processors, resolver, Runnable::run, new SearchChannelProperties());
     }

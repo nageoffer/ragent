@@ -19,6 +19,7 @@ package com.nageoffer.ai.ragent.agent.tool;
 
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryFlusher;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
 import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients.RemoteTool;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolCatalog.McpToolBinding;
 import com.nageoffer.ai.ragent.rag.core.intent.IntentNode;
@@ -67,7 +68,8 @@ class AgentToolCatalogTest {
                 mcpClients,
                 memoryProperties(false),
                 mock(AgentMemoryFlusher.class),
-                mock(AgentSkillRegistry.class));
+                mock(AgentSkillRegistry.class),
+                new AgentSkillProperties());
 
         AgentToolCatalog.ResolvedCatalog resolved = catalog.resolve(KNOWLEDGE_ONLY);
         Toolkit toolkit = catalog.buildToolkit(resolved);
@@ -310,7 +312,8 @@ class AgentToolCatalogTest {
                 mcpClients,
                 memoryProperties(false),
                 mock(AgentMemoryFlusher.class),
-                mock(AgentSkillRegistry.class));
+                mock(AgentSkillRegistry.class),
+                new AgentSkillProperties());
     }
 
     /**
@@ -327,7 +330,8 @@ class AgentToolCatalogTest {
                 mcpClients,
                 memoryProperties(longTermEnabled),
                 mock(AgentMemoryFlusher.class),
-                mock(AgentSkillRegistry.class));
+                mock(AgentSkillRegistry.class),
+                new AgentSkillProperties());
     }
 
     private Map<String, String> promptsWithMemory(String memorySlotContent) {

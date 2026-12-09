@@ -50,6 +50,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,7 @@ import static com.nageoffer.ai.ragent.mcp.executor.McpToolSchema.string;
 public class BitOrderCreateMcpExecutor {
 
     private static final String TOOL_ID = "create_order";
+    static final String COUPON_UNUSED = "未使用";
 
     private final CartMapper cartMapper;
     private final ProductSkuMapper productSkuMapper;
@@ -113,6 +115,7 @@ public class BitOrderCreateMcpExecutor {
                         + "按 items 中的数量购买，购物车剩余数量保留")
                 .inputSchema(inputSchema)
                 .annotations(McpToolAnnotations.WRITE)
+                .meta(McpToolResults.previewDeclaration())
                 .build();
     }
 
@@ -131,6 +134,12 @@ public class BitOrderCreateMcpExecutor {
                     StrUtil.trimToNull(MapUtil.getStr(args, "receiverPhone")),
                     StrUtil.trimToNull(MapUtil.getStr(args, "receiverAddress")));
 
+            if (McpToolResults.preview(request)) {
+                CallToolResult preview = preview(userId, quantities, couponCode, input);
+                log.info("MCP 确认卡预览完成, toolId={}, 指定商品={}, 用券={}, elapsed={}ms",
+                        TOOL_ID, quantities.size(), couponCode != null, System.currentTimeMillis() - startMs);
+                return preview;
+            }
             CallToolResult result = bitTransactionTemplate.execute(
                     status -> placeOrder(status, userId, quantities, couponCode, input));
 
@@ -176,48 +185,32 @@ public class BitOrderCreateMcpExecutor {
      * <p>
      * 回绝路径也 setRollbackOnly：前面几步可能已经扣了库存，让它们留在库里就是漏
      */
+    /**
+     * 确认卡预览：与下单同一套核对与计价，读购物车不加锁，不扣库存、不建单、不核销券
+     */
+    private CallToolResult preview(String userId, Map<String, Integer> quantities, String couponCode, Receiver input) {
+        List<CartLineResult> lines = cartMapper.selectLines(userId).stream()
+                .filter(line -> quantities.containsKey(line.getSkuCode()))
+                .sorted(Comparator.comparing(CartLineResult::getCreateTime,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+        Quote quote = quote(userId, lines, quantities, couponCode, input);
+        return McpToolResults.previewFields(previewFields(quote));
+    }
+
     private CallToolResult placeOrder(TransactionStatus status, String userId,
                                       Map<String, Integer> quantities, String couponCode, Receiver input) {
         List<String> skuCodes = new ArrayList<>(quantities.keySet());
-        List<CartLineResult> lines = loadLines(userId, skuCodes);
-        CallToolResult rejection = checkLines(lines, quantities);
-        if (rejection != null) {
+        Quote quote = quote(userId, loadLines(userId, skuCodes), quantities, couponCode, input);
+        if (quote.rejection() != null) {
             status.setRollbackOnly();
-            return rejection;
+            return BitToolSupport.rejected(quote.rejection());
         }
-
-        BigDecimal total = BigDecimal.ZERO;
-        Map<String, BigDecimal> categoryAmounts = new LinkedHashMap<>();
-        for (CartLineResult line : lines) {
-            BigDecimal subtotal = line.getPrice().multiply(BigDecimal.valueOf(line.getQuantity()));
-            total = total.add(subtotal);
-            categoryAmounts.merge(line.getCategory(), subtotal, BigDecimal::add);
-        }
-
-        BigDecimal discount = BigDecimal.ZERO;
-        String couponLabel = null;
-        if (couponCode != null) {
-            HeldCouponResult coupon = userCouponMapper.selectHeldOne(userId, couponCode);
-            if (coupon == null) {
-                status.setRollbackOnly();
-                return BitToolSupport.rejected(String.format("未找到优惠券 %s，先用券包查询确认编码", couponCode));
-            }
-            BitCouponRules.Verdict verdict = BitCouponRules.judge(coupon, total, categoryAmounts);
-            if (!verdict.usable()) {
-                status.setRollbackOnly();
-                return BitToolSupport.rejected(String.format("%s（%s）%s，订单未创建",
-                        coupon.getName(), coupon.getCouponCode(), verdict.reason()));
-            }
-            discount = verdict.discount();
-            couponLabel = String.format("%s（%s），抵扣 %s",
-                    coupon.getName(), coupon.getCouponCode(), BitToolSupport.money(discount));
-        }
-
-        Receiver receiver = resolveReceiver(userId, input);
-        if (receiver == null) {
-            status.setRollbackOnly();
-            return BitToolSupport.rejected("没有可用的收货信息，需要收货人、手机号和完整地址，订单未创建");
-        }
+        List<CartLineResult> lines = quote.lines();
+        BigDecimal total = quote.total();
+        BigDecimal discount = quote.discount();
+        String couponLabel = quote.couponLabel();
+        Receiver receiver = quote.receiver();
 
         for (CartLineResult line : lines) {
             int deducted = productSkuMapper.deductStock(line.getSkuCode(), line.getQuantity());
@@ -267,6 +260,77 @@ public class BitOrderCreateMcpExecutor {
                 buildReceipt(orderNo, lines, total, discount, payAmount, couponLabel, receiver, input));
     }
 
+    /**
+     * 下单与预览共用的核对与计价：购物车行、数量与库存、合计、券、收货信息，任一不成立给出与下单相同的拒绝原因
+     */
+    private Quote quote(String userId, List<CartLineResult> lines, Map<String, Integer> quantities,
+                        String couponCode, Receiver input) {
+        String rejection = checkLines(lines, quantities);
+        if (rejection != null) {
+            return Quote.rejected(rejection);
+        }
+
+        BigDecimal total = BigDecimal.ZERO;
+        Map<String, BigDecimal> categoryAmounts = new LinkedHashMap<>();
+        for (CartLineResult line : lines) {
+            BigDecimal subtotal = line.getPrice().multiply(BigDecimal.valueOf(line.getQuantity()));
+            total = total.add(subtotal);
+            categoryAmounts.merge(line.getCategory(), subtotal, BigDecimal::add);
+        }
+
+        BigDecimal discount = BigDecimal.ZERO;
+        String couponLabel = null;
+        if (couponCode != null) {
+            HeldCouponResult coupon = userCouponMapper.selectHeldOne(userId, couponCode);
+            if (coupon == null) {
+                return Quote.rejected(String.format("未找到优惠券 %s，先用券包查询确认编码", couponCode));
+            }
+            BitCouponRules.Verdict verdict = BitCouponRules.judge(coupon, total, categoryAmounts);
+            if (!verdict.usable()) {
+                return Quote.rejected(String.format("%s（%s）%s，订单未创建",
+                        coupon.getName(), coupon.getCouponCode(), verdict.reason()));
+            }
+            discount = verdict.discount();
+            couponLabel = String.format("%s（%s），抵扣 %s",
+                    coupon.getName(), coupon.getCouponCode(), BitToolSupport.money(discount));
+        }
+
+        Receiver receiver = resolveReceiver(userId, input);
+        if (receiver == null) {
+            return Quote.rejected("没有可用的收货信息，需要收货人、手机号和完整地址，订单未创建");
+        }
+        return new Quote(null, lines, total, discount, couponLabel, receiver);
+    }
+
+    /**
+     * 确认卡上追加的预览字段：商品逐行、合计、券（没用券写明未使用）、预计实付、收货信息；不成立时只给一行原因
+     * <p>
+     * 卡片直接展示给下单用户本人，地址按订单数据写全，手机号照常打码
+     */
+    static List<McpToolResults.PreviewField> previewFields(Quote quote) {
+        List<McpToolResults.PreviewField> fields = new ArrayList<>();
+        if (quote.rejection() != null) {
+            fields.add(new McpToolResults.PreviewField("预计无法下单", quote.rejection()));
+            return fields;
+        }
+        List<CartLineResult> lines = quote.lines();
+        for (int i = 0; i < lines.size(); i++) {
+            CartLineResult line = lines.get(i);
+            fields.add(new McpToolResults.PreviewField(lines.size() == 1 ? "商品" : "商品 " + (i + 1),
+                    String.format("%s（%s）×%d，单价 %s", line.getSkuName(), line.getSkuCode(),
+                            line.getQuantity(), BitToolSupport.money(line.getPrice()))));
+        }
+        fields.add(new McpToolResults.PreviewField("商品合计", BitToolSupport.money(quote.total())));
+        // 没用券也写明，批准前看得出这单不用券；不写成“没有可用券”，有没有可用券要看券包试算
+        fields.add(new McpToolResults.PreviewField("优惠券",
+                quote.couponLabel() != null ? quote.couponLabel() : COUPON_UNUSED));
+        fields.add(new McpToolResults.PreviewField("预计实付", BitToolSupport.money(quote.payAmount())));
+        Receiver receiver = quote.receiver();
+        fields.add(new McpToolResults.PreviewField("收货信息", String.format("%s / %s / %s",
+                receiver.name(), BitToolSupport.maskPhone(receiver.phone()), receiver.address())));
+        return fields;
+    }
+
     private List<CartLineResult> loadLines(String userId, List<String> skuCodes) {
         return cartMapper.selectLinesForUpdate(userId, skuCodes);
     }
@@ -274,41 +338,41 @@ public class BitOrderCreateMcpExecutor {
     /**
      * 下架与库存不足在这里一次说清，别让用户下单失败三次才知道是同一件商品的问题
      */
-    private CallToolResult checkLines(List<CartLineResult> lines, Map<String, Integer> quantities) {
+    private String checkLines(List<CartLineResult> lines, Map<String, Integer> quantities) {
         List<String> skuCodes = new ArrayList<>(quantities.keySet());
         if (lines.isEmpty()) {
-            return BitToolSupport.rejected("购物车里没有这些商品: " + String.join("、", skuCodes));
+            return "购物车里没有这些商品: " + String.join("、", skuCodes);
         }
         List<String> missing = new ArrayList<>(skuCodes);
         lines.forEach(line -> missing.remove(line.getSkuCode()));
         if (!missing.isEmpty()) {
-            return BitToolSupport.rejected(String.format(
+            return String.format(
                     "购物车里没有 %s，本单未创建。可以先加入购物车，或只买车里已有的商品",
-                    String.join("、", missing)));
+                    String.join("、", missing));
         }
         for (CartLineResult line : lines) {
             int quantity = quantities.get(line.getSkuCode());
             if (line.getQuantity() < quantity) {
-                return BitToolSupport.rejected(String.format(
+                return String.format(
                         "%s（%s）购物车数量不足，要买 %d 件但车里只有 %d 件，本单未创建",
-                        line.getSkuName(), line.getSkuCode(), quantity, line.getQuantity()));
+                        line.getSkuName(), line.getSkuCode(), quantity, line.getQuantity());
             }
             // 后续库存校验、计价、订单明细与购物车扣减均使用本次购买数量
             line.setQuantity(quantity);
             if (!"在售".equals(line.getStatus())) {
-                return BitToolSupport.rejected(String.format(
+                return String.format(
                         "%s（%s）已下架，本单未创建。下单可以只选其余商品，不需要先从购物车移除",
-                        line.getSkuName(), line.getSkuCode()));
+                        line.getSkuName(), line.getSkuCode());
             }
             if (line.getStock() <= 0) {
-                return BitToolSupport.rejected(String.format(
+                return String.format(
                         "%s（%s）已经缺货，本单未创建。下单可以只选其余商品，不需要先从购物车移除",
-                        line.getSkuName(), line.getSkuCode()));
+                        line.getSkuName(), line.getSkuCode());
             }
             if (line.getStock() < line.getQuantity()) {
-                return BitToolSupport.rejected(String.format(
+                return String.format(
                         "%s（%s）库存不足，要 %d 件但只剩 %d 件，本单未创建。把数量调到 %d 件可以继续下单",
-                        line.getSkuName(), line.getSkuCode(), line.getQuantity(), line.getStock(), line.getStock()));
+                        line.getSkuName(), line.getSkuCode(), line.getQuantity(), line.getStock(), line.getStock());
             }
         }
         return null;
@@ -372,10 +436,25 @@ public class BitOrderCreateMcpExecutor {
     }
 
 
-    private record Receiver(String name, String phone, String address) {
+    record Receiver(String name, String phone, String address) {
 
         boolean complete() {
             return name != null && phone != null && address != null;
+        }
+    }
+
+    /**
+     * 核对与计价的结果：rejection 非空时其余字段为空
+     */
+    record Quote(String rejection, List<CartLineResult> lines, BigDecimal total, BigDecimal discount,
+                 String couponLabel, Receiver receiver) {
+
+        static Quote rejected(String reason) {
+            return new Quote(reason, List.of(), null, null, null, null);
+        }
+
+        BigDecimal payAmount() {
+            return total.subtract(discount).max(BigDecimal.ZERO);
         }
     }
 }

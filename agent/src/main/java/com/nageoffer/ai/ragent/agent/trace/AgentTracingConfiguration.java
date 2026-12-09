@@ -19,6 +19,8 @@ package com.nageoffer.ai.ragent.agent.trace;
 
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
+import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
+import com.nageoffer.ai.ragent.rag.trace.KnowledgeSearchSpans;
 import io.agentscope.core.tracing.OtelTracingMiddleware;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -61,8 +63,8 @@ public class AgentTracingConfiguration {
     private static final String INGESTION_VERSION_HEADER = "x-langfuse-ingestion-version";
 
     /**
-     * 三处建 span 的地方共用这一个 scope，工具体那处建在中间件链之外也认它
-     * 各写各的会让同一次调用的节点在后端分属两族，按 scope 过滤时一条链路只剩半棵
+     * Agent 侧建 span 的地方共用这一个 scope；rag 阶段与模型调用节点各用本模块的 scope
+     * scope 只标明节点由哪个模块建，一条链路横跨多个 scope，要拿全按会话或 trace 过滤，不按 scope
      */
     static final String INSTRUMENTATION_SCOPE = "com.nageoffer.ai.ragent.agent";
 
@@ -122,6 +124,7 @@ public class AgentTracingConfiguration {
                 // TODO 上了多租共享的追踪后端再谈按 trace 抽样，届时要在根 span 上做决定，别把一棵树采成半棵
                 .setSampler(Sampler.alwaysOn())
                 .setSpanLimits(hardLimits())
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(BatchSpanProcessor.builder(exporter).build())
                 .build();
 
@@ -140,7 +143,10 @@ public class AgentTracingConfiguration {
      */
     @Bean
     public OtelTracingMiddleware otelTracingMiddleware(OpenTelemetrySdk sdk) {
-        return new RagentOtelTracingMiddleware(sdk.getTracer(INSTRUMENTATION_SCOPE));
+        OtelTracingMiddleware middleware = new RagentOtelTracingMiddleware(sdk.getTracer(INSTRUMENTATION_SCOPE));
+        // 记忆 Judge 建在中间件链之外；它的缓存写入接收器靠上面构造时注册的调度钩子带到模型线程，故在其后开启
+        AgentMemoryJudgeTracer.configure(true);
+        return middleware;
     }
 
     /**
@@ -148,12 +154,15 @@ public class AgentTracingConfiguration {
      * 两处必须同源：字段上限与内容开关各配一套的话，同一次调用在批与执行体上会读出两种口径
      */
     @Bean
-    public AgentTraceEnrichmentMiddleware agentTraceEnrichmentMiddleware(OpenTelemetrySdk sdk) {
+    public AgentTraceEnrichmentMiddleware agentTraceEnrichmentMiddleware(OpenTelemetrySdk sdk,
+                                                                         InputGuardProperties inputGuardProperties) {
         AgentTraceSerializer serializer = new AgentTraceSerializer(traceProperties.getMaxFieldChars(),
                 traceProperties.getMaxAttributeChars(),
                 traceProperties.isCaptureContent());
         AgentToolBodyTracer.configure(serializer);
-        return new AgentTraceEnrichmentMiddleware(sdk.getTracer(INSTRUMENTATION_SCOPE), serializer);
+        KnowledgeSearchSpans.configure(traceProperties.isCaptureContent());
+        return new AgentTraceEnrichmentMiddleware(sdk.getTracer(INSTRUMENTATION_SCOPE), serializer,
+                inputGuardProperties.getType());
     }
 
     /**
@@ -162,6 +171,8 @@ public class AgentTracingConfiguration {
     @PreDestroy
     public void releaseToolBodySerializer() {
         AgentToolBodyTracer.configure(null);
+        KnowledgeSearchSpans.configure(false);
+        AgentMemoryJudgeTracer.configure(false);
     }
 
     /**

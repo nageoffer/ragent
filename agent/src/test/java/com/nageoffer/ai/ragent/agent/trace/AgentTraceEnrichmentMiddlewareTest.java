@@ -20,9 +20,12 @@ package com.nageoffer.ai.ragent.agent.trace;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.nageoffer.ai.ragent.agent.config.ProductionModels;
 import com.nageoffer.ai.ragent.agent.enums.AgentToolStatus;
+import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolBatchMiddleware;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolExecutionFacts;
+import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
@@ -53,7 +56,11 @@ import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.ModelCallInput;
 import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.ChatUsage;
+import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ToolSchema;
+import io.agentscope.core.model.transport.HttpRequest;
+import io.agentscope.core.model.transport.HttpResponse;
+import io.agentscope.core.model.transport.HttpTransport;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
@@ -70,13 +77,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -134,15 +146,18 @@ class AgentTraceEnrichmentMiddlewareTest {
 
     @BeforeEach
     void setUp() {
+        // 同一测试线程上别的测试类放行后会留下审核记录
+        AgentInputReviewContext.take();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         tracer = tracerProvider.get("test");
         facts = new AgentToolExecutionFacts(TASK_ID, Clock.systemUTC());
         tracingMiddleware = new RagentOtelTracingMiddleware(tracer);
         batchMiddleware = new AgentToolBatchMiddleware();
-        middleware = new AgentTraceEnrichmentMiddleware(tracer, serializer(true));
+        middleware = new AgentTraceEnrichmentMiddleware(tracer, serializer(true), InputGuardProperties.Type.JEV);
     }
 
     @AfterEach
@@ -208,6 +223,123 @@ class AgentTraceEnrichmentMiddlewareTest {
         assertThat(span(ROOT_SPAN).getAttributes().get(AgentTraceAttributes.USAGE_DETAILS)).isNull();
         assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
                 .contains("\"input_cached_tokens\":20");
+    }
+
+    /**
+     * 缓存写入量只在 Anthropic 模型的响应元数据里，事件流带不出来；漏了它，Opus 每笔写缓存都按普通输入价少算
+     */
+    @Test
+    void shouldRecordCacheWriteAndProviderForAnthropicModel() {
+        RuntimeContext ctx = askContext();
+        List<Msg> msgs = List.of(new UserMessage("问题"));
+        AnthropicMessagesChatModel model = new AnthropicMessagesChatModel("https://zenmux.ai/api/anthropic/v1/messages",
+                "sk-test", "anthropic/claude-opus-5.5", new ScriptedStream(List.of(
+                "{\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":11,"
+                        + "\"cache_creation_input_tokens\":2896,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}",
+                "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+                "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"好\"}}",
+                "{\"type\":\"content_block_stop\",\"index\":0}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}",
+                "{\"type\":\"message_stop\"}")));
+
+        Span root = startRoot();
+        underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), childSpan("chat",
+                () -> middleware.onModelCall(null, ctx, new ModelCallInput(msgs, List.of(), null, model),
+                        call -> call.model().stream(call.messages(), call.tools(), call.options())
+                                .last()
+                                .flatMapMany(last -> Flux.just(new ModelCallEndEvent("r1", last.getUsage()))))))).blockLast();
+        root.end();
+
+        assertThat(span("chat").getAttributes().get(GenAiAttributes.PROVIDER_NAME)).isEqualTo("anthropic");
+        assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                .contains("\"input\":11", "\"input_cached_tokens\":0", "\"cache_creation_input_tokens\":2896");
+    }
+
+    /**
+     * OpenAI 兼容接入的缓存写入量在 prompt_tokens_details.cache_write_tokens，SDK 的用量对象不映射它
+     * 用量分片取自 ZenMux GPT 与 Kimi 的真实回包，两家都单独标了写入价，漏了它写缓存那一笔按普通输入价少算
+     */
+    @Test
+    void shouldRecordCacheWriteForOpenAiCompatibleProviders() throws IOException {
+        Map<String, String> samples = Map.of(
+                "openai-compatible/zenmux-gpt-cache-write-usage-chunk.json",
+                "{\"input\":3,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":3290,\"output\":62,\"total\":3355}",
+                "openai-compatible/kimi-cache-write-usage-chunk.json",
+                "{\"input\":127,\"input_cached_tokens\":0,\"cache_creation_input_tokens\":2560,\"output\":64,\"total\":2751}",
+                "openai-compatible/kimi-cache-hit-usage-chunk.json",
+                "{\"input\":127,\"input_cached_tokens\":2560,\"cache_creation_input_tokens\":0,\"output\":64,\"total\":2751}");
+        for (Map.Entry<String, String> sample : samples.entrySet()) {
+            exported.clear();
+            RuntimeContext ctx = askContext();
+            List<Msg> msgs = List.of(new UserMessage("问题"));
+            Model model = ProductionModels.zenmux("openai/gpt-6.1-sol", new ProductionModels.Gateway().thenStream(List.of(
+                    "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"好\"},"
+                            + "\"finish_reason\":null}]}",
+                    "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                    resource(sample.getKey()))));
+
+            Span root = startRoot();
+            underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), childSpan("chat",
+                    () -> middleware.onModelCall(null, ctx, new ModelCallInput(msgs, List.of(), null, model),
+                            call -> call.model().stream(call.messages(), call.tools(), call.options())
+                                    .filter(response -> response.getUsage() != null)
+                                    .last()
+                                    .flatMapMany(last -> Flux.just(new ModelCallEndEvent("r1", last.getUsage()))))))).blockLast();
+            root.end();
+
+            assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                    .as(sample.getKey()).isEqualTo(sample.getValue());
+        }
+    }
+
+    /**
+     * DeepSeek 只有命中与未命中两档价，不报写入量；缺这个键表示未知，不能补 0
+     */
+    @Test
+    void shouldNotInventCacheWriteWhenProviderDoesNotReportIt() {
+        RuntimeContext ctx = askContext();
+        List<Msg> msgs = List.of(new UserMessage("问题"));
+        Model model = ProductionModels.deepseek(new ProductionModels.Gateway().thenStream(List.of(
+                "{\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"好\"},"
+                        + "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2831,\"completion_tokens\":64,"
+                        + "\"total_tokens\":2895,\"prompt_tokens_details\":{\"cached_tokens\":2688},"
+                        + "\"prompt_cache_hit_tokens\":2688,\"prompt_cache_miss_tokens\":143}}")));
+
+        Span root = startRoot();
+        underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), childSpan("chat",
+                () -> middleware.onModelCall(null, ctx, new ModelCallInput(msgs, List.of(), null, model),
+                        call -> call.model().stream(call.messages(), call.tools(), call.options())
+                                .filter(response -> response.getUsage() != null)
+                                .last()
+                                .flatMapMany(last -> Flux.just(new ModelCallEndEvent("r1", last.getUsage()))))))).blockLast();
+        root.end();
+
+        assertThat(span("chat").getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                .isEqualTo("{\"input\":143,\"input_cached_tokens\":2688,\"output\":64,\"total\":2895}");
+    }
+
+    /**
+     * 主推理每次都带工具定义；迭代上限收尾框架传 null，不进 onReasoning，不属于任何一轮
+     */
+    @Test
+    void shouldMarkPurposeAndLeaveRoundIndexOffFinalAnswer() {
+        RuntimeContext ctx = askContext();
+        List<Msg> msgs = List.of(new UserMessage("问题"));
+
+        Span root = startRoot();
+        underRoot(root, ctx, msgs, input -> reasoningRound(ctx, msgs, List.of(), modelCall(ctx, msgs, Flux.empty()))
+                .concatWith(childSpan("chat", () -> middleware.onModelCall(null, ctx,
+                        new ModelCallInput(msgs, null, null, null), call -> Flux.empty())))).blockLast();
+        root.end();
+
+        List<SpanData> chats = exported.stream().filter(span -> span.getName().equals("chat")).toList();
+        assertThat(chats).hasSize(2);
+        assertThat(chats).extracting(span -> span.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                .containsExactlyInAnyOrder(RagentAttributes.PURPOSE_MAIN, RagentAttributes.PURPOSE_FINAL_ANSWER);
+        chats.forEach(chat -> assertThat(chat.getAttributes().get(RagentAttributes.REACT_ROUND_INDEX))
+                .as(chat.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                .isEqualTo(RagentAttributes.PURPOSE_MAIN.equals(chat.getAttributes().get(RagentAttributes.GENERATION_PURPOSE))
+                        ? 1L : null));
     }
 
     /**
@@ -282,6 +414,7 @@ class AgentTraceEnrichmentMiddlewareTest {
 
     /**
      * 会话身份只有 langfuse.session.id 一把键，且必须落在每个 span 上，否则 observation 级过滤会漏
+     * 只有根是本中间件写的，其余靠身份处理器从父节点抄
      */
     @Test
     void shouldWriteSessionIdOnEverySpan() {
@@ -308,10 +441,41 @@ class AgentTraceEnrichmentMiddlewareTest {
         assertThat(root.getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
         assertThat(root.getAttributes().get(RagentAttributes.REPLY_TO_MESSAGE_ID)).isEqualTo(REPLY_TO_MESSAGE_ID);
         assertThat(root.getAttributes().get(RagentAttributes.CONFIRM_MESSAGE_ID)).isNull();
-        // 只写根 span 会让 observation 级的过滤与聚合失准
+        // 子节点由身份处理器从父节点抄，只写根 span 会让 observation 级的过滤与聚合失准
         assertThat(span("reasoning").getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
+        assertThat(span("reasoning").getAttributes().get(RagentAttributes.REPLY_TO_MESSAGE_ID)).isEqualTo(REPLY_TO_MESSAGE_ID);
         assertThat(span(ROOT_SPAN).getAttributes().get(AgentTraceAttributes.USER_ID)).isEqualTo(USER_ID);
         assertThat(span(ROOT_SPAN).getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo(CONVERSATION_ID);
+    }
+
+    /**
+     * 审核跑在 Agent 启动之前：按它真实的起止时刻挂在根下，类型取注入的审核方式，身份照其它节点写
+     */
+    @Test
+    void shouldAttachInputGuardUnderRootWithReviewWindow() {
+        RuntimeContext ctx = askContext();
+        Instant startedAt = Instant.parse("2026-11-25T08:00:00.100Z");
+        Instant endedAt = Instant.parse("2026-11-25T08:00:00.950Z");
+        AgentInputReviewContext.set(startedAt, endedAt);
+
+        driveTwoRounds(ctx);
+
+        SpanData guard = span("input_guard");
+        assertThat(guard.getParentSpanId()).isEqualTo(span(ROOT_SPAN).getSpanId());
+        assertThat(guard.getStartEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(startedAt.toEpochMilli()));
+        assertThat(guard.getEndEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(endedAt.toEpochMilli()));
+        assertThat(guard.getAttributes().get(AgentTraceAttributes.OBSERVATION_TYPE)).isEqualTo("guardrail");
+        assertThat(guard.getAttributes().get(RagentAttributes.INPUT_GUARD_TYPE)).isEqualTo("jev");
+        assertThat(guard.getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo(CONVERSATION_ID);
+        assertThat(guard.getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
+        assertThat(AgentInputReviewContext.take()).as("用过即清").isNull();
+    }
+
+    @Test
+    void shouldNotAttachInputGuardWithoutReview() {
+        driveTwoRounds(askContext());
+
+        assertThat(spanNames()).doesNotContain("input_guard");
     }
 
     /**
@@ -389,6 +553,8 @@ class AgentTraceEnrichmentMiddlewareTest {
     void shouldMarkConfirmResumeRunAndCarryConfirmMessageId() {
         RuntimeContext ctx = askContext();
         ctx.put(AgentTraceContextKeys.CONFIRM_MESSAGE_ID, CONFIRM_MESSAGE_ID);
+        // 模拟同一线程上一次审核放行后没走到 Agent 留下的记录
+        AgentInputReviewContext.set(Instant.EPOCH, Instant.EPOCH);
         ToolUseBlock approved = leaveSubmit().withState(ToolCallState.ALLOWED);
         // 确认续跑由一条带确认结果元数据的空正文消息驱动
         Msg resume = UserMessage.builder().metadata(Map.of(Msg.METADATA_CONFIRM_RESULTS, List.of())).build();
@@ -411,6 +577,9 @@ class AgentTraceEnrichmentMiddlewareTest {
         assertThat(rootData.getAttributes().get(RagentAttributes.RUN_KIND))
                 .isEqualTo(RagentAttributes.RUN_KIND_CONFIRM_RESUME);
         assertThat(rootData.getAttributes().get(RagentAttributes.CONFIRM_MESSAGE_ID)).isEqualTo(CONFIRM_MESSAGE_ID);
+        // 续跑不经审核：线程上此前残留的审核记录被取走丢弃，不补节点
+        assertThat(spanNames()).doesNotContain("input_guard");
+        assertThat(AgentInputReviewContext.take()).isNull();
         // 续跑那条消息正文为空，退回结构化输出才看得见确认结果
         assertThat(rootData.getAttributes().get(AgentTraceAttributes.OBSERVATION_INPUT))
                 .contains(Msg.METADATA_CONFIRM_RESULTS);
@@ -841,7 +1010,7 @@ class AgentTraceEnrichmentMiddlewareTest {
      */
     @Test
     void shouldWriteNoContentAttributeAnywhereWhenCaptureDisabled() {
-        middleware = new AgentTraceEnrichmentMiddleware(tracer, serializer(false));
+        middleware = new AgentTraceEnrichmentMiddleware(tracer, serializer(false), InputGuardProperties.Type.JEV);
         RuntimeContext ctx = askContext();
 
         driveTwoRounds(ctx);
@@ -933,6 +1102,13 @@ class AgentTraceEnrichmentMiddlewareTest {
         JSONObject output = JSONUtil.parseObj(
                 span("chat").getAttributes().get(AgentTraceAttributes.OBSERVATION_OUTPUT));
         return output.getJSONArray("tool_calls");
+    }
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = AgentTraceEnrichmentMiddlewareTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertThat(in).as("测试资源 %s", path).isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
+        }
     }
 
     private Span startRoot() {
@@ -1086,6 +1262,23 @@ class AgentTraceEnrichmentMiddlewareTest {
         @Override
         public CompletableResultCode shutdown() {
             return CompletableResultCode.ofSuccess();
+        }
+    }
+
+    private record ScriptedStream(List<String> data) implements HttpTransport {
+
+        @Override
+        public HttpResponse execute(HttpRequest request) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Flux<String> stream(HttpRequest request) {
+            return Flux.fromIterable(data);
+        }
+
+        @Override
+        public void close() {
         }
     }
 }

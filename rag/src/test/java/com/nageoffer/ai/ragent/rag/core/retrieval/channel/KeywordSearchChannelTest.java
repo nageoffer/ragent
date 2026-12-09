@@ -176,7 +176,7 @@ class KeywordSearchChannelTest {
 
     private List<RetrievedChunk> search(RetrievalScope scope, RetrievalBudget budget) {
         SearchContext context = SearchContext.builder()
-                .originalQuestion(QUESTION)
+                .question(QUESTION)
                 .budget(budget)
                 .retrievalScope(scope)
                 .build();

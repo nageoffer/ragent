@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.core.intent;
 
+import com.nageoffer.ai.ragent.framework.convention.ChatRequest;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.rag.config.OrchestrationProperties;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
@@ -118,6 +119,38 @@ class DefaultIntentClassifierTest {
 
         assertTrue(logContains("原因=PARSE_ERROR"),
                 "解析失败必须留下降级证据，否则会被读成模型有意判断无匹配");
+    }
+
+    @Test
+    @DisplayName("请求打开 JSON 模式，按提示词把结果放在 results 对象里也能读出")
+    void asksForJsonObjectAndReadsResults() {
+        stubSingleKbCandidate();
+        when(llmService.chat(any())).thenReturn("{\"results\": [{\"id\": \"kb-return\", \"score\": 0.9}]}");
+
+        List<NodeScore> scores = classifier.classifyTargets("签收第三天能无理由退吗");
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(llmService).chat(captor.capture());
+        assertTrue(captor.getValue().getJsonOutput());
+        assertEquals(1, scores.size());
+        assertEquals("kb-return", scores.get(0).getNode().getId());
+    }
+
+    @Test
+    @DisplayName("模型对同一 id 打两次分时只留最高分那条")
+    void duplicatedIdKeepsHighestScore() {
+        stubSingleKbCandidate();
+        when(llmService.chat(any())).thenReturn("""
+                [
+                  {"id":"kb-return","score":0.5},
+                  {"id":"kb-return","score":0.8}
+                ]
+                """);
+
+        List<NodeScore> scores = classifier.classifyTargets("AirPods Pro 左耳没声音能退吗");
+
+        assertEquals(1, scores.size());
+        assertEquals(0.8, scores.get(0).getScore());
     }
 
     @Test

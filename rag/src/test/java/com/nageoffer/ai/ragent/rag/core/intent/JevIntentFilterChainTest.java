@@ -77,7 +77,7 @@ class JevIntentFilterChainTest {
                 node("feedback-fault", "故障报告与排查", "bit_faq")));
 
         when(jevClient.requireTarget()).thenReturn(
-                new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14"));
+                new JevTarget("http://127.0.0.1/api/v1/systemone", "test-key", "typesafe/jev-1.14", "zenmux"));
         intentResolver = new IntentResolver(
                 new JevIntentClassifier(registry, jevClient, intentProperties), Runnable::run);
 
@@ -124,8 +124,8 @@ class JevIntentFilterChainTest {
         List<SubQuestionIntent> intents = intents(nouls(0.38, 0.22, 0.11, 0.07, 0.05));
 
         assertTrue(intents.get(0).nodeScores().isEmpty());
-        assertFalse(scopeResolver.resolve(intents).directed());
-        assertEquals(ACTIVE, scopeResolver.resolve(intents).targetCollections());
+        assertFalse(scopeResolver.resolve(intents.get(0)).directed());
+        assertEquals(ACTIVE, scopeResolver.resolve(intents.get(0)).targetCollections());
     }
 
     @Test
@@ -165,7 +165,7 @@ class JevIntentFilterChainTest {
      * 走完分类 → 意图过滤 → 作用域解析
      */
     private RetrievalScope chain(Map<String, Double> nouls) {
-        return scopeResolver.resolve(intents(nouls));
+        return scopeResolver.resolve(intents(nouls).get(0));
     }
 
     private List<SubQuestionIntent> intents(Map<String, Double> nouls) {

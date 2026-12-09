@@ -28,6 +28,8 @@ import com.nageoffer.ai.ragent.infra.http.HttpResponseHelper;
 import com.nageoffer.ai.ragent.infra.http.ModelClientErrorType;
 import com.nageoffer.ai.ragent.infra.http.ModelClientException;
 import com.nageoffer.ai.ragent.infra.http.ModelUrlResolver;
+import com.nageoffer.ai.ragent.infra.http.UpstreamError;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -61,7 +63,7 @@ public class JevClient {
     /**
      * 取出 Jev 调用目标，由选用 Jev 的一方在启动期调一次
      * <p>
-     * 配置完整性已由启动期的 Jev 配置校验器兜住，这里只做解析，不重复报错
+     * 意图识别另有启动期校验器；只给输入审核选 Jev 时没有它，默认候选停用或缺模型名在这里报
      */
     public JevTarget requireTarget() {
         AIModelProperties.Jev jev = properties.getJev();
@@ -69,11 +71,18 @@ public class JevClient {
                 .filter(each -> each.getId().equals(jev.getDefaultModel()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("没有可用的 Jev 模型配置"));
+        if (Boolean.FALSE.equals(candidate.getEnabled())) {
+            throw new IllegalStateException("Jev 模型「" + candidate.getId() + "」处于停用状态");
+        }
+        if (StrUtil.isBlank(candidate.getModel())) {
+            throw new IllegalStateException("Jev 模型「" + candidate.getId() + "」没有填写上游的模型标识");
+        }
         AIModelProperties.ProviderConfig provider = properties.getProviders().get(candidate.getProvider());
         return new JevTarget(
                 ModelUrlResolver.resolveUrl(provider, candidate, ModelCapability.JEV),
                 provider.getApiKey(),
-                candidate.getModel());
+                candidate.getModel(),
+                candidate.getProvider());
     }
 
     /**
@@ -86,7 +95,11 @@ public class JevClient {
         if (request == null || CollUtil.isEmpty(request.questions())) {
             throw new IllegalArgumentException("Jev 请求至少要带一条判断");
         }
+        return ModelGenerationSpans.trace(ModelCapability.JEV, target.provider(), target.model(),
+                () -> send(request, target));
+    }
 
+    private JevResponse send(JevRequest request, JevTarget target) {
         Request httpRequest = new Request.Builder()
                 .url(target.url())
                 .post(RequestBody.create(buildBody(target.model(), request).toString(), HttpMediaTypes.JSON))
@@ -96,12 +109,8 @@ public class JevClient {
         JsonObject respJson;
         try (Response response = httpClient.newCall(httpRequest).execute()) {
             if (!response.isSuccessful()) {
-                String body = HttpResponseHelper.readBody(response.body());
-                throw new ModelClientException(
-                        LABEL + " 请求失败: HTTP " + response.code() + ", body=" + body,
-                        ModelClientErrorType.fromHttpStatus(response.code()),
-                        response.code()
-                );
+                UpstreamError error = UpstreamError.read(response);
+                throw new ModelClientException(LABEL + " 请求失败: " + error, error.errorType(), response.code());
             }
             respJson = HttpResponseHelper.parseJson(response.body(), LABEL);
         } catch (IOException e) {
@@ -109,6 +118,7 @@ public class JevClient {
                     LABEL + " 请求失败: " + e.getMessage(), ModelClientErrorType.NETWORK_ERROR, null, e);
         }
 
+        ModelGenerationSpans.writeUsage(respJson);
         return parse(respJson, request);
     }
 

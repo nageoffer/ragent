@@ -24,13 +24,13 @@ import com.nageoffer.ai.ragent.rag.core.intent.NodeScore;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import com.nageoffer.ai.ragent.rag.dto.SubQuestionIntent;
 import org.junit.jupiter.api.Test;
-import org.springframework.core.io.DefaultResourceLoader;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,7 +51,7 @@ class IntentGuidanceServiceTest {
     private final CountingRegistry registry = new CountingRegistry();
     private final AmbiguityLLMChecker checker = mock(AmbiguityLLMChecker.class);
     private final IntentGuidanceService service = new IntentGuidanceService(
-            properties, registry, new PromptTemplateLoader(new DefaultResourceLoader()), checker);
+            properties, registry, new PromptTemplateLoader(), checker);
 
     @Test
     void callsLlmWhenTwoCandidatesShareLeafNameUnderSameAncestor() {
@@ -62,15 +62,15 @@ class IntentGuidanceServiceTest {
         IntentNode insuranceSecurity = node("ins-sec", "insurance", "数据安全", "业务系统 > 保险系统 > 数据安全");
         when(checker.checkAmbiguity(anyString(), anyList())).thenReturn(true);
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(oaSecurity, 0.9D), score(insuranceSecurity, 0.86D)));
 
         verify(checker).checkAmbiguity(any(), anyList());
-        assertTrue(decision.isPrompt());
-        assertTrue(decision.getPrompt().contains(oaSecurity.getFullPath()));
-        assertTrue(decision.getPrompt().contains(insuranceSecurity.getFullPath()));
+        assertTrue(prompt.isPresent());
+        assertTrue(prompt.orElseThrow().contains(oaSecurity.getFullPath()));
+        assertTrue(prompt.orElseThrow().contains(insuranceSecurity.getFullPath()));
         // 提示语开头用触发冲突的节点名
-        assertTrue(decision.getPrompt().startsWith("关于数据安全"));
+        assertTrue(prompt.orElseThrow().startsWith("关于数据安全"));
         // 公共祖先只回表一次
         assertEquals(1, registry.lookupCount(biz.getId()));
         assertEquals(1, registry.lookupCount(oa.getId()));
@@ -82,12 +82,12 @@ class IntentGuidanceServiceTest {
         UnevenDepthTree tree = unevenDepthTree();
         when(checker.checkAmbiguity(anyString(), anyList())).thenReturn(true);
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(tree.bizSecurity(), 0.9D), score(tree.network(), 0.7D)));
 
         verify(checker).checkAmbiguity(any(), anyList());
-        assertTrue(decision.isPrompt());
-        assertTrue(decision.getPrompt().startsWith("关于数据安全"));
+        assertTrue(prompt.isPresent());
+        assertTrue(prompt.orElseThrow().startsWith("关于数据安全"));
     }
 
     @Test
@@ -98,24 +98,24 @@ class IntentGuidanceServiceTest {
         IntentNode nestedSecurity = node("ins-sec", "insurance", "数据安全", "业务系统 > 保险系统 > 数据安全");
         when(checker.checkAmbiguity(anyString(), anyList())).thenReturn(true);
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(rootSecurity, 0.88D), score(nestedSecurity, 0.85D)));
 
         verify(checker).checkAmbiguity(any(), anyList());
-        assertTrue(decision.isPrompt());
-        assertTrue(decision.getPrompt().contains("数据安全"));
-        assertTrue(decision.getPrompt().contains(nestedSecurity.getFullPath()));
+        assertTrue(prompt.isPresent());
+        assertTrue(prompt.orElseThrow().contains("数据安全"));
+        assertTrue(prompt.orElseThrow().contains(nestedSecurity.getFullPath()));
     }
 
     @Test
     void skipsLlmWhenQuestionOnlyMentionsTheDeeperNode() {
         UnevenDepthTree tree = unevenDepthTree();
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "网络安全怎么做", subIntents(score(tree.bizSecurity(), 0.9D), score(tree.network(), 0.7D)));
 
         verify(checker, never()).checkAmbiguity(any(), anyList());
-        assertFalse(decision.isPrompt());
+        assertTrue(prompt.isEmpty());
     }
 
     @Test
@@ -126,11 +126,11 @@ class IntentGuidanceServiceTest {
         IntentNode dataSecurity = node("oa-sec", "oa", "数据安全", "业务系统 > OA系统 > 数据安全");
         IntentNode networkSecurity = node("ins-net", "insurance", "网络安全", "业务系统 > 保险系统 > 网络安全");
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(dataSecurity, 0.9D), score(networkSecurity, 0.85D)));
 
         verify(checker, never()).checkAmbiguity(any(), anyList());
-        assertFalse(decision.isPrompt());
+        assertTrue(prompt.isEmpty());
     }
 
     @Test
@@ -142,12 +142,12 @@ class IntentGuidanceServiceTest {
         node("biz", null, "业务系统", "业务系统");
         when(checker.checkAmbiguity(anyString(), anyList())).thenReturn(false);
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "OA系统和保险系统在数据安全方面有什么共同点",
                 subIntents(score(oaSecurity, 0.9D), score(insuranceSecurity, 0.88D)));
 
         verify(checker).checkAmbiguity(any(), anyList());
-        assertFalse(decision.isPrompt());
+        assertTrue(prompt.isEmpty());
     }
 
     @Test
@@ -163,14 +163,14 @@ class IntentGuidanceServiceTest {
             return true;
         });
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(first, 0.9D), score(second, 0.8D), score(third, 0.7D)));
 
         assertEquals(1, sentToLlm.size());
         assertEquals(3, sentToLlm.get(0).size());
-        assertTrue(decision.getPrompt().contains(first.getFullPath()));
-        assertTrue(decision.getPrompt().contains(second.getFullPath()));
-        assertFalse(decision.getPrompt().contains(third.getFullPath()));
+        assertTrue(prompt.orElseThrow().contains(first.getFullPath()));
+        assertTrue(prompt.orElseThrow().contains(second.getFullPath()));
+        assertFalse(prompt.orElseThrow().contains(third.getFullPath()));
     }
 
     @Test
@@ -178,26 +178,14 @@ class IntentGuidanceServiceTest {
         IntentNode oaSecurity = node("oa-sec", null, "数据安全", "OA系统 > 数据安全");
         IntentNode insuranceSecurity = node("ins-sec", null, "数据安全", "保险系统 > 数据安全");
 
-        assertFalse(service.detectAmbiguity("数据安全怎么做", subIntents(score(oaSecurity, 0.9D))).isPrompt());
-        assertFalse(service.detectAmbiguity("数据安全怎么做", subIntents()).isPrompt());
+        assertFalse(service.detectAmbiguity("数据安全怎么做", subIntents(score(oaSecurity, 0.9D))).isPresent());
+        assertFalse(service.detectAmbiguity("数据安全怎么做", subIntents()).isPresent());
         assertFalse(service.detectAmbiguity("数据安全怎么做", List.of(
                 new SubQuestionIntent("数据安全怎么做", List.of(score(oaSecurity, 0.9D))),
                 new SubQuestionIntent("网络安全怎么做", List.of(score(insuranceSecurity, 0.88D)))
-        )).isPrompt());
+        )).isPresent());
 
         verify(checker, never()).checkAmbiguity(any(), anyList());
-    }
-
-    @Test
-    void skipsLlmWhenOnlyOneCandidateReachesMinScore() {
-        IntentNode oaSecurity = node("oa-sec", null, "数据安全", "OA系统 > 数据安全");
-        IntentNode insuranceSecurity = node("ins-sec", null, "数据安全", "保险系统 > 数据安全");
-
-        GuidanceDecision decision = service.detectAmbiguity(
-                "数据安全怎么做", subIntents(score(oaSecurity, 0.9D), score(insuranceSecurity, 0.2D)));
-
-        verify(checker, never()).checkAmbiguity(any(), anyList());
-        assertFalse(decision.isPrompt());
     }
 
     @Test
@@ -206,11 +194,11 @@ class IntentGuidanceServiceTest {
         IntentNode insuranceSecurity = node("ins-sec", null, "数据安全", "保险系统 > 数据安全");
         properties.setEnabled(false);
 
-        GuidanceDecision decision = service.detectAmbiguity(
+        Optional<String> prompt = service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(oaSecurity, 0.9D), score(insuranceSecurity, 0.88D)));
 
         verify(checker, never()).checkAmbiguity(any(), anyList());
-        assertFalse(decision.isPrompt());
+        assertTrue(prompt.isEmpty());
     }
 
     @Test
@@ -221,11 +209,11 @@ class IntentGuidanceServiceTest {
         IntentNode orphan = node("ins-sec", "missing-parent", "数据安全", "保险系统 > 数据安全");
         when(checker.checkAmbiguity(anyString(), anyList())).thenReturn(true);
 
-        GuidanceDecision decision = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> service.detectAmbiguity(
+        Optional<String> prompt = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> service.detectAmbiguity(
                 "数据安全怎么做", subIntents(score(cyclic, 0.9D), score(orphan, 0.88D))));
 
         verify(checker).checkAmbiguity(any(), anyList());
-        assertTrue(decision.isPrompt());
+        assertTrue(prompt.isPresent());
     }
 
     private UnevenDepthTree unevenDepthTree() {

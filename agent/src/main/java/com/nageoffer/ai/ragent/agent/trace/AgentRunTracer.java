@@ -108,8 +108,7 @@ public final class AgentRunTracer {
     }
 
     /**
-     * 用户、会话与三个业务 ID 写在每个 span 上：只写根 span 会让 observation 级的过滤与聚合失准，
-     * 追踪后端不会把父节点的这几项回填给子节点，工具体 span 漏了就只能从 trace 逐层下钻
+     * 用户、会话与三个业务 ID 只写在根上，子节点由 AgentIdentitySpanProcessor 启动时从父节点抄
      * 三个业务 ID 是 PG 那侧的主键，链路里带上它们才有从消息记录反查到本条 trace 的路
      */
     static void writeIdentity(Span span, RuntimeContext ctx) {

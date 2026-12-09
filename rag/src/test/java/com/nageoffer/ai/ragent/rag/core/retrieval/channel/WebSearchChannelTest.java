@@ -305,7 +305,7 @@ class WebSearchChannelTest {
 
     private SearchContext context(String question) {
         return SearchContext.builder()
-                .originalQuestion(question)
+                .question(question)
                 .budget(RetrievalBudget.uniform(10))
                 .build();
     }

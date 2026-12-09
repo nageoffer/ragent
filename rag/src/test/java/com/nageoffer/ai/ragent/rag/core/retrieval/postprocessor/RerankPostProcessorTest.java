@@ -111,7 +111,7 @@ class RerankPostProcessorTest {
     }
 
     private static SearchContext context() {
-        return SearchContext.builder().originalQuestion("iPhone 18 Pro 前置摄像头多少像素").budget(RetrievalBudget.uniform(10)).build();
+        return SearchContext.builder().question("iPhone 18 Pro 前置摄像头多少像素").budget(RetrievalBudget.uniform(10)).build();
     }
 
     private static List<RetrievedChunk> candidates() {

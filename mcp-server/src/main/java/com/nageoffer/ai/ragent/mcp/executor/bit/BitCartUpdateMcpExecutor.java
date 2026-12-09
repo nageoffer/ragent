@@ -119,7 +119,7 @@ public class BitCartUpdateMcpExecutor {
                 Integer total = cartMapper.decreaseQuantity(userId, skuCode, quantity);
                 return total == null
                         ? BitToolSupport.rejected("购物车中没有 " + skuCode + "，无法减少")
-                        : McpToolResults.success(String.format("已调整 %s 的数量，车内共 %d 件（最低保留 1 件）", skuCode, total));
+                        : McpToolResults.success(String.format("已调整 %s 的数量，这款商品在购物车中共 %d 件（最低保留 1 件）", skuCode, total));
             }
             ProductSkuDO product = productSkuMapper.selectOne(Wrappers.<ProductSkuDO>lambdaQuery()
                     .eq(ProductSkuDO::getSkuCode, skuCode));
@@ -130,7 +130,7 @@ public class BitCartUpdateMcpExecutor {
             if (total == null) {
                 return BitToolSupport.rejected("加入后同款商品将超过 " + MAX_QUANTITY + " 件，本次未加入");
             }
-            String result = String.format("已加入购物车: %s（%s），本次新增 %d 件，车内共 %d 件%n单价 %s，小计 %s",
+            String result = String.format("已加入购物车: %s（%s），本次新增 %d 件，这款商品在购物车中共 %d 件%n单价 %s，这款商品小计 %s",
                     product.getName(), skuCode, quantity, total, BitToolSupport.money(product.getPrice()),
                     BitToolSupport.money(product.getPrice().multiply(BigDecimal.valueOf(total))));
             if (product.getStock() < total) {

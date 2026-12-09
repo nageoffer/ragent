@@ -152,18 +152,6 @@ class AgentTraceSerializerTest {
     }
 
     /**
-     * 用量各键互不重叠：cachedTokens 含在 inputTokens 里，直接写两份会把缓存部分算两遍
-     */
-    @Test
-    void shouldSplitCachedTokensOutOfInputTokens() {
-        JSONObject usage = JSONUtil.parseObj(serializer.usageDetails(120, 30, 20, 150));
-
-        assertThat(usage.getInt("input")).isEqualTo(100);
-        assertThat(usage.getInt("input_cached_tokens")).isEqualTo(20);
-        assertThat(usage.getInt("total")).isEqualTo(150);
-    }
-
-    /**
      * 关掉内容采集时载业务数据的方法一律给 null，写进 span 即空操作
      * 不能退成 "[]" 或 "{}"：那是一个能被读成「这次真的没有消息」的值，缺失才是「没采」
      */
@@ -183,7 +171,7 @@ class AgentTraceSerializerTest {
     }
 
     /**
-     * 结构、参数与用量不随内容一起关：它们是「这次跑了什么、花了多少」，没有它们等于没有观测
+     * 结构与参数不随内容一起关：它们是「这次跑了什么」，没有它们等于没有观测
      */
     @Test
     void shouldKeepStructuralFieldsWhenCaptureDisabled() {
@@ -191,7 +179,6 @@ class AgentTraceSerializerTest {
 
         assertThat(muted.toolDefinitions(tools)).contains("leave_submit");
         assertThat(muted.modelParameters(null)).isEqualTo("{}");
-        assertThat(JSONUtil.parseObj(muted.usageDetails(120, 30, 20, 150)).getInt("output")).isEqualTo(30);
     }
 
     /**

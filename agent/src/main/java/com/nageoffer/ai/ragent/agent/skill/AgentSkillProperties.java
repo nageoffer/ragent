@@ -15,39 +15,23 @@
  * limitations under the License.
  */
 
-package com.nageoffer.ai.ragent.rag.core.guidance;
+package com.nageoffer.ai.ragent.agent.skill;
 
-import lombok.Getter;
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
 
 /**
- * 引导式问答决策结果类
- * 用于表示是否需要向用户输出引导式问答提示
+ * Agent 技能配置（agent.skill 段）
  */
-@Getter
-public class GuidanceDecision {
+@Data
+@Configuration
+@ConfigurationProperties(prefix = "agent.skill")
+public class AgentSkillProperties {
 
-    public enum Action {
-        NONE,
-        PROMPT
-    }
-
-    private final Action action;
-    private final String prompt;
-
-    private GuidanceDecision(Action action, String prompt) {
-        this.action = action;
-        this.prompt = prompt;
-    }
-
-    public static GuidanceDecision none() {
-        return new GuidanceDecision(Action.NONE, null);
-    }
-
-    public static GuidanceDecision prompt(String prompt) {
-        return new GuidanceDecision(Action.PROMPT, prompt);
-    }
-
-    public boolean isPrompt() {
-        return action == Action.PROMPT;
-    }
+    /**
+     * 技能常驻：全部手册写进人设，技能解锁的工具开局可见，不挂 load_skill；账号权限与确认卡照常生效
+     * 只给测评的按需加载对照组用，yaml 不配，由测评启动参数打开，生产保持按需加载
+     */
+    private boolean resident = false;
 }

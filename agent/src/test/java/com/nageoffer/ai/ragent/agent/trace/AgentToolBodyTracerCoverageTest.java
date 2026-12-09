@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.agent.trace;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryFlusher;
 import com.nageoffer.ai.ragent.agent.memory.AgentMemoryProperties;
 import com.nageoffer.ai.ragent.agent.skill.AgentSkillMaskingMiddleware;
+import com.nageoffer.ai.ragent.agent.skill.AgentSkillProperties;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolCatalog;
 import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients;
 import com.nageoffer.ai.ragent.agent.tool.AgentMcpClients.RemoteTool;
@@ -101,6 +102,7 @@ class AgentToolBodyTracerCoverageTest {
         GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
+                .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
         GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
@@ -208,7 +210,8 @@ class AgentToolBodyTracerCoverageTest {
                 mcpClients,
                 memoryProperties,
                 mock(AgentMemoryFlusher.class),
-                skillRegistry);
+                skillRegistry,
+                new AgentSkillProperties());
         return catalog.buildToolkit(catalog.resolve(prompts));
     }
 

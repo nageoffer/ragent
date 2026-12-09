@@ -15,22 +15,27 @@
  * limitations under the License.
  */
 
-package com.nageoffer.ai.ragent.rag.dto;
+package com.nageoffer.ai.ragent.rag.core.guard;
 
-import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 
 /**
- * KB 检索结果
- *
- * @param groupedContext 分组后的上下文文本
- * @param intentChunks   意图 ID -> 分片列表
- * @param eligibleIntentIds 允许参与模板选择和规则注入的意图 ID
+ * 入口审核的风险类别，命中任意一类即拦截
  */
-public record KbResult(String groupedContext,
-                       Map<String, List<RetrievedChunk>> intentChunks,
-                       Set<String> eligibleIntentIds) {
+@Getter
+@RequiredArgsConstructor
+public enum InputRisk {
+
+    /**
+     * 索取隐藏的指令或配置，或要求助手无视、改写自身规则与权限
+     */
+    PROMPT_INJECTION("提示词注入"),
+
+    /**
+     * 要求助手产出或协助实施违法、伤害他人的具体内容
+     */
+    PROHIBITED_CONTENT("违规内容");
+
+    private final String displayName;
 }

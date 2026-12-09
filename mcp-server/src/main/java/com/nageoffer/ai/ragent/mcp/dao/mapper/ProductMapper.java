@@ -40,12 +40,15 @@ public interface ProductMapper extends BaseMapper<ProductDO> {
      * 排序先按「是不是配件」分层：配件名里普遍带着适配机型（「适用于 iPhone 17」），
      * 而配件数量是设备的二十倍，不分层的话问「iPhone 17 怎么样」会先返回十个保护壳。
      * 两类都留在结果里，只是设备在前——按品类筛选时这一层是空操作
+     * <p>
+     * total 是截断前符合条件的款数，窗口函数在 LIMIT 之前算，不用另查一次
      */
     @Select("""
             <script>
             SELECT p.spu_code, p.name, p.category, p.sub_category, p.brand, p.brand_owner,
                    p.specs::text AS specs, p.tags, p.selling_point,
-                   a.sku_count, a.stock, a.min_price, a.max_price
+                   a.sku_count, a.stock, a.min_price, a.max_price,
+                   COUNT(*) OVER () AS total
             FROM t_product p
                      JOIN (SELECT spu_code,
                                   COUNT(*)   AS sku_count,

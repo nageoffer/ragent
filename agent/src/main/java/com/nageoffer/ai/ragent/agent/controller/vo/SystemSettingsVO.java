@@ -39,8 +39,12 @@ public class SystemSettingsVO {
     private AISettings ai;
     private UploadSettings upload;
 
+    /**
+     * @param skillResident 技能常驻（agent.skill.resident），测评启动后据此核对对照组开关
+     */
     public record AgentSettings(AgentChat chat, Integer maxIters, Integer maxRetries, Long sseTimeoutMs,
-                                Integer maxConcurrentRunsPerUser, AgentMemory memory, boolean traceEnabled) {
+                                Integer maxConcurrentRunsPerUser, AgentMemory memory, boolean traceEnabled,
+                                boolean skillResident) {
     }
 
     public record AgentChat(String provider, String model, String reasoningEffort) {

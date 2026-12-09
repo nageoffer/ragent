@@ -27,7 +27,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -73,32 +72,19 @@ public class VectorSearchChannel implements SearchChannel {
     @Override
     public SearchChannelResult search(SearchContext context) {
         long startTime = System.currentTimeMillis();
+        // 异常不在通道内吞：交给 MultiChannelRetrievalEngine 统一降级，channel 阶段 span 才能标成失败
+        RetrievalScope scope = context.getRetrievalScope();
+        List<RetrievedChunk> chunks = scope.directed()
+                ? retrieveDirected(context, scope)
+                : retrieveGlobal(context, scope);
 
-        try {
-            RetrievalScope scope = context.getRetrievalScope();
-            List<RetrievedChunk> chunks;
-            Map<String, Object> metadata;
-            if (scope.directed()) {
-                chunks = retrieveDirected(context, scope);
-                metadata = Map.of("scope", "directed", "topScore", scope.topScore());
-            } else {
-                chunks = retrieveGlobal(context, scope);
-                metadata = Map.of("scope", "global", "topScore", scope.topScore());
-            }
-
-            long latency = System.currentTimeMillis() - startTime;
-            return SearchChannelResult.builder()
-                    .channelType(SearchChannelType.VECTOR)
-                    .channelName(getName())
-                    .chunks(chunks)
-                    .latencyMs(latency)
-                    .metadata(metadata)
-                    .build();
-
-        } catch (Exception e) {
-            log.error("向量检索失败", e);
-            return emptyResult(System.currentTimeMillis() - startTime);
-        }
+        long latency = System.currentTimeMillis() - startTime;
+        return SearchChannelResult.builder()
+                .channelType(SearchChannelType.VECTOR)
+                .channelName(getName())
+                .chunks(chunks)
+                .latencyMs(latency)
+                .build();
     }
 
     @Override
@@ -111,7 +97,7 @@ public class VectorSearchChannel implements SearchChannel {
      * 定向与全局同一取数原语、只差库集合；两路共用一次 embedding、同池并发，补充路不增加通道延迟
      */
     private List<RetrievedChunk> retrieveDirected(SearchContext context, RetrievalScope scope) {
-        String question = context.getMainQuestion();
+        String question = context.getQuestion();
         float[] queryVector = retrieverService.embedAndNormalize(question);
         ScopeQuota quota = ScopeQuota.split(scope, resolveDirectedBudget(scope, context.getBudget()), supplementRatio());
 
@@ -163,7 +149,7 @@ public class VectorSearchChannel implements SearchChannel {
             log.warn("未找到任何 KB collection，跳过全局检索");
             return List.of();
         }
-        String question = context.getMainQuestion();
+        String question = context.getQuestion();
         List<RetrievedChunk> chunks = retrieveOver(question, retrieverService.embedAndNormalize(question),
                 scope.targetCollections(), context.getBudget().recallBudget());
 

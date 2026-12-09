@@ -44,13 +44,14 @@ public enum AgentPromptSlot {
             Set.of()),
 
     /**
-     * 唯一一个不进对话消息的槽位：它随工具定义下发，模型在调用前就要读懂
+     * 不进对话消息：它作为 search_knowledge 的工具描述下发，模型在调用前就要读懂
      */
     KNOWLEDGE_TOOL_DESCRIPTION("知识库工具声明", Group.AGENT,
             Set.of(OrchestrationMode.AGENT),
             "WorkFlow 模式不注册原生知识库工具",
             Set.of(),
-            "模型靠它判断要不要查知识库，此时还看不到检索结果；写清这个库覆盖哪类问题，不必在这里规定回答风格"),
+            "告诉主 Agent 什么时候查知识库、如何提问，以及如何根据返回的资料原文作答；"
+                    + "资料不够时能不能用通用知识补答，写在「Agent人设」里"),
 
     AGENT_CONTEXT_COMPACTION("Agent上下文压缩", Group.AGENT,
             Set.of(OrchestrationMode.AGENT),
@@ -78,12 +79,14 @@ public enum AgentPromptSlot {
                     + "「记住」「忘掉」「清空全部」三类场景都要写到，具体记什么忘什么由抽取环节判断"),
 
     /**
-     * 两种架构共用：WorkFlow 下由主链路合成，Agent 下由 RAG Tool 内部合成
+     * 意图模板优先的条件以 RAGPromptService#configuredTemplate 为准，提醒文案随它改
      */
-    KB_ANSWER("知识库应答", Group.COMMON,
-            Set.of(OrchestrationMode.WORKFLOW, OrchestrationMode.AGENT),
-            null,
-            Set.of()),
+    KB_ANSWER("知识库应答", Group.WORKFLOW,
+            Set.of(OrchestrationMode.WORKFLOW),
+            "Agent 模式下知识库工具不写答案：工具说明改「知识库工具声明」，回答要求改「Agent人设」",
+            Set.of(),
+            "WorkFlow 查到资料后，默认用这段提示词生成答案；"
+                    + "整轮检索筛选后只剩一个适用的知识库意图、且它配了专用模板时，改用该意图的模板"),
 
     /**
      * 与「Agent 上下文压缩」不可合并：这份是话题索引不含结论，那份必须留结论
