@@ -17,7 +17,7 @@
 
 package com.nageoffer.ai.ragent.audit.controller;
 
-import cn.dev33.satoken.stp.StpUtil;
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nageoffer.ai.ragent.audit.controller.request.BizChangeLogPageRequest;
 import com.nageoffer.ai.ragent.audit.controller.vo.BizChangeLogVO;
@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
+@SaCheckRole("admin")
 public class BizChangeLogController {
 
     private final BizChangeLogService bizChangeLogService;

@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.nageoffer.ai.ragent.framework.convention.Result;
 import com.nageoffer.ai.ragent.framework.web.Results;
 import com.nageoffer.ai.ragent.rag.controller.vo.GraphViewVO;
@@ -38,6 +39,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/admin/kg")
 @RequiredArgsConstructor
+@SaCheckRole("admin")
 public class GraphController {
 
     private final GraphQueryService graphQueryService;
