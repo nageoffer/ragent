@@ -190,10 +190,17 @@ public class KnowledgeDocumentController {
         String fileType = doc.getFileType() != null ? doc.getFileType().toLowerCase() : "";
         String contentType = CONTENT_TYPE_MAP.getOrDefault(fileType, "application/octet-stream");
         response.setContentType(contentType);
-        response.setHeader("Content-Disposition", ContentDisposition.inline()
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        var contentDisposition = "svg".equals(fileType)
+                ? ContentDisposition.attachment()
+                : ContentDisposition.inline();
+        response.setHeader("Content-Disposition", contentDisposition
                 .filename(doc.getDocName(), StandardCharsets.UTF_8)
                 .build()
                 .toString());
+        if ("svg".equals(fileType)) {
+            response.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+        }
         try (InputStream in = fileStorageService.openStream(doc.getFileUrl())) {
             StreamUtils.copy(in, response.getOutputStream());
         }
