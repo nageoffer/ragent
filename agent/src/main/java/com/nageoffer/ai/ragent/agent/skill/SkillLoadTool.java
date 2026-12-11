@@ -27,6 +27,7 @@ import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.opentelemetry.context.Context;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -99,7 +100,7 @@ public class SkillLoadTool implements AgentTool {
 
     @Override
     public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
-        return AgentToolBodyTracer.trace(this, param, () -> Mono.fromCallable(() -> execute(param))
+        return AgentToolBodyTracer.trace(this, param, () -> Mono.fromCallable(Context.current().wrap(() -> execute(param)))
                 .subscribeOn(Schedulers.boundedElastic()));
     }
 
