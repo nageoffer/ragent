@@ -37,6 +37,7 @@ import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
 import io.agentscope.core.state.InMemoryAgentStateStore;
+import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -44,6 +45,9 @@ import io.modelcontextprotocol.spec.McpSchema.JsonSchema;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
 import io.modelcontextprotocol.spec.McpSchema.ToolAnnotations;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
+import io.opentelemetry.context.Scope;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -64,6 +68,23 @@ class SkillLoadToolActivationTest {
 
     private static final String SKILL_CODE = "return_apply";
     private static final String MCP_TOOL = "return_submit";
+
+    @Test
+    void shouldPropagateTraceContextToSkillLookup() {
+        ContextKey<String> marker = ContextKey.named("skill-lookup");
+        AgentSkillRegistry registry = mock(AgentSkillRegistry.class);
+        when(registry.findByCode(SKILL_CODE)).thenAnswer(invocation -> {
+            assertThat(Context.current().get(marker)).isEqualTo("load-1");
+            return new AgentSkill(SKILL_CODE, "退货办理", "办理退货", "核对订单", List.of());
+        });
+        ToolCallParam param = ToolCallParam.builder().input(Map.of("skill_code", SKILL_CODE)).build();
+
+        try (Scope ignored = Context.current().with(marker, "load-1").makeCurrent()) {
+            ToolResultBlock result = new SkillLoadTool(registry).callAsync(param).block(Duration.ofSeconds(5));
+            assertThat(result.getState()).isEqualTo(ToolResultState.SUCCESS);
+        }
+        verify(registry).findByCode(SKILL_CODE);
+    }
 
     @Test
     void shouldExposeAndExecuteMcpToolAfterLoadingSkillInSameCall() {
