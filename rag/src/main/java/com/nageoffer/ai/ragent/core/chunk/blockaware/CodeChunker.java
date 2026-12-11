@@ -24,6 +24,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 代码块 chunker：优先整块保留，超出容忍上限才按行边界降级切分，每块重复围栏
@@ -33,6 +35,8 @@ import java.util.List;
  */
 @Component
 public class CodeChunker implements BlockChunker<CodeBlock> {
+
+    private static final Pattern BACKTICKS = Pattern.compile("`{3,}");
 
     @Override
     public Class<CodeBlock> blockType() {
@@ -58,10 +62,20 @@ public class CodeChunker implements BlockChunker<CodeBlock> {
 
         List<ChunkDraft> result = new ArrayList<>(segments.size());
         for (String segment : segments) {
-            String markdown = "```" + language + "\n" + segment + "\n```";
+            String fence = fenceFor(segment);
+            String markdown = fence + language + "\n" + segment + "\n" + fence;
             result.add(ChunkDraft.of(markdown, segment, metadata));
         }
         return ChunkDraft.pieces(result);
+    }
+
+    private static String fenceFor(String segment) {
+        Matcher runs = BACKTICKS.matcher(segment);
+        int length = 3;
+        while (runs.find()) {
+            length = Math.max(length, runs.end() - runs.start() + 1);
+        }
+        return "`".repeat(length);
     }
 
     /**
