@@ -58,11 +58,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -81,6 +83,7 @@ class ModelGenerationSpansTest {
     private static final AttributeKey<String> USAGE_DETAILS = AttributeKey.stringKey("langfuse.observation.usage_details");
     private static final AttributeKey<String> REQUEST_MODEL = AttributeKey.stringKey("gen_ai.request.model");
     private static final AttributeKey<String> PROVIDER_NAME = AttributeKey.stringKey("gen_ai.provider.name");
+    private static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
 
     private final List<SpanData> exported = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger requestCount = new AtomicInteger();
@@ -214,19 +217,7 @@ class ModelGenerationSpansTest {
      */
     @Test
     void shouldRecordEveryAttemptWhenFallingBack() throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        byte[] ok = sample("bailian/qwen-flash-chat.json").getBytes(StandardCharsets.UTF_8);
-        server.createContext("/", exchange -> {
-            requestCount.incrementAndGet();
-            exchange.getRequestBody().readAllBytes();
-            boolean primary = exchange.getRequestURI().getPath().equals("/primary");
-            byte[] body = primary ? "{\"error\":{\"code\":\"InternalError\"}}".getBytes(StandardCharsets.UTF_8) : ok;
-            exchange.sendResponseHeaders(primary ? 500 : 200, body.length);
-            try (OutputStream out = exchange.getResponseBody()) {
-                out.write(body);
-            }
-        });
-        server.start();
+        serveFailingPrimary();
         BaiLianChatClient client = new BaiLianChatClient();
         ReflectionTestUtils.setField(client, "syncHttpClient", new OkHttpClient());
         ModelHealthStore healthStore = mock(ModelHealthStore.class);
@@ -272,6 +263,59 @@ class ModelGenerationSpansTest {
     }
 
     /**
+     * 入口审核在根节点之前：声明了 sink 就照常调用、当场不导出，降级的两次各记一条，补写时挂到给定父节点下
+     */
+    @Test
+    void shouldDeferEveryAttemptWithoutParentAndReplayUnderLaterParent() throws IOException {
+        serveFailingPrimary();
+        BaiLianChatClient client = new BaiLianChatClient();
+        ReflectionTestUtils.setField(client, "syncHttpClient", new OkHttpClient());
+        ModelHealthStore healthStore = mock(ModelHealthStore.class);
+        ModelTarget primary = target("qwen-flash", "primary");
+        ModelTarget fallback = target("qwen-plus", "chat");
+        when(healthStore.allowCall(primary.id())).thenReturn(new ModelHealthStore.CallPermit(primary.id(), 0L));
+        when(healthStore.allowCall(fallback.id())).thenReturn(new ModelHealthStore.CallPermit(fallback.id(), 0L));
+        ModelRoutingExecutor executor = new ModelRoutingExecutor(healthStore);
+        List<ModelGenerationSpans.DeferredGeneration> sink = new ArrayList<>();
+
+        Context review = ModelGenerationSpans.withDeferred(
+                ModelGenerationSpans.withPurpose(Context.root(), "input_guard"), sink);
+        try (Scope ignored = review.makeCurrent()) {
+            executor.executeWithFallback(ModelCapability.CHAT, List.of(primary, fallback), target -> client,
+                    (each, target) -> each.chat(ChatRequest.builder().messages(List.of(ChatMessage.user("问题"))).build(), target));
+        }
+
+        assertThat(requestCount).hasValue(2);
+        assertThat(exported).as("没有父节点，当场不导出").isEmpty();
+        assertThat(sink).extracting(ModelGenerationSpans.DeferredGeneration::spanName)
+                .containsExactly("chat qwen-flash", "chat qwen-plus");
+        assertThat(sink.get(0).errorType()).isNotNull();
+        assertThat(sink.get(0).usageDetails()).isNull();
+        assertThat(sink.get(1).errorType()).isNull();
+
+        Span guard = stage("input_guard");
+        sink.forEach(generation -> ModelGenerationSpans.replay(Context.root().with(guard), generation));
+        guard.end();
+
+        List<SpanData> attempts = exported.stream()
+                .filter(span -> guard.getSpanContext().getSpanId().equals(span.getParentSpanId()))
+                .toList();
+        assertThat(attempts).extracting(SpanData::getName).containsExactly("chat qwen-flash", "chat qwen-plus");
+        assertThat(attempts).allSatisfy(span -> {
+            assertThat(span.getAttributes().get(OBSERVATION_TYPE)).isEqualTo("generation");
+            assertThat(span.getAttributes().get(ModelGenerationSpans.PURPOSE)).isEqualTo("input_guard");
+            assertThat(span.getAttributes().get(PROVIDER_NAME)).isEqualTo("bailian");
+        });
+        assertThat(attempts.get(0).getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(attempts.get(0).getAttributes().get(ERROR_TYPE)).isEqualTo(sink.get(0).errorType());
+        assertThat(attempts.get(1).getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
+        assertThat(attempts.get(1).getAttributes().get(USAGE_DETAILS))
+                .isEqualTo("{\"input\":2955,\"input_cached_tokens\":0,\"output\":21,\"total\":2976}");
+        assertThat(attempts.get(1).getStartEpochNanos()).isEqualTo(epochNanos(sink.get(1).startedAt()));
+        assertThat(attempts.get(1).getEndEpochNanos()).isEqualTo(epochNanos(sink.get(1).endedAt()));
+    }
+
+    /**
      * 调用方没声明用途时写 unknown，新的调用路径能被看出来
      */
     @Test
@@ -307,6 +351,29 @@ class ModelGenerationSpansTest {
         assertThat(matched).as("名为 %s 的 span，实际导出 %s", name, exported.stream().map(SpanData::getName).toList())
                 .hasSize(1);
         return matched.get(0);
+    }
+
+    private static long epochNanos(Instant instant) {
+        return TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
+    }
+
+    /**
+     * /primary 回 500，其余路径回百炼的正常样本
+     */
+    private void serveFailingPrimary() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        byte[] ok = sample("bailian/qwen-flash-chat.json").getBytes(StandardCharsets.UTF_8);
+        server.createContext("/", exchange -> {
+            requestCount.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            boolean primary = exchange.getRequestURI().getPath().equals("/primary");
+            byte[] body = primary ? "{\"error\":{\"code\":\"InternalError\"}}".getBytes(StandardCharsets.UTF_8) : ok;
+            exchange.sendResponseHeaders(primary ? 500 : 200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
     }
 
     private void serve(String responseJson) throws IOException {

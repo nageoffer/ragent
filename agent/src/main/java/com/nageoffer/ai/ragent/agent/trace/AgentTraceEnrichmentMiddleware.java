@@ -163,6 +163,7 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
 
     /**
      * 入口审核跑在 Agent 启动之前，这里按它真实的起止时刻补成根节点的子节点，所以它排在根节点开始之前
+     * 审核期间的模型调用补成它下面的 generation，身份由 SpanProcessor 从它抄下来，故要在它收口前补
      */
     private void traceInputReview(Span root, AgentInputReviewContext.InputReview review) {
         Span span = tracer.spanBuilder(INPUT_GUARD_SPAN)
@@ -171,6 +172,8 @@ public class AgentTraceEnrichmentMiddleware implements MiddlewareBase {
                 .startSpan();
         span.setAttribute(AgentTraceAttributes.OBSERVATION_TYPE, AgentTraceAttributes.TYPE_GUARDRAIL);
         span.setAttribute(RagentAttributes.INPUT_GUARD_TYPE, inputGuardType.name().toLowerCase(Locale.ROOT));
+        Context parent = Context.root().with(span);
+        review.generations().forEach(generation -> ModelGenerationSpans.replay(parent, generation));
         span.end(review.endedAt());
     }
 

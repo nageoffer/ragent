@@ -32,9 +32,10 @@ outcome.member(...)                       // 短路调用要跳过，混批里�
 | `memory_judge_background` | 轮次结束后的后台学习 Judge | `AgentMemoryJudgeTracer`，自成一条 trace，根上带契约版本（调度线程上带过来的上一轮根不认）；会话取这批发言最后一条所在的会话，跨会话时可能不是触发它的那个；不写任务 | 无 |
 | `query_rewrite` / `intent_classify` / `ambiguity_check` | 检索改写、意图识别（llm 或 jev）、歧义确认 | infra-ai `ModelGenerationSpans`，用途由 `KnowledgeSearchFacade` 调 `KnowledgeSearchSpans.trace` 时声明、放进上下文 | 对应的 rag 阶段 span |
 | `embedding` / `rerank` | 查询向量化、重排 | 同上，用途按服务类型固定 | `channel vector` / `rerank` |
+| `input_guard` | 入口审核（llm 或 jev） | infra-ai `ModelGenerationSpans` 先记进 `AgentInputGuard` 放的 sink，Enrichment 补 `input_guard` 节点时补写 | `input_guard` |
 | `unknown` | 调用方没声明用途 | infra-ai 兜底 | — |
 
-infra-ai 的节点建在各客户端真正发 HTTP 的方法里，不建在 `ModelRoutingExecutor`：降级时每个候选的每次尝试各一条，失败的那条是 ERROR、没有用量；embedding 分批时每批一条；重排在候选为空时不发请求，也就没有节点。没有有效父 span 时一律原样执行，WorkFlow 问答与文档摄取走同一批客户端，不会多出孤立的 trace。这一层与压缩摘要、记忆 Judge 一样只记模型与用量，不记正文。
+infra-ai 的节点建在各客户端真正发 HTTP 的方法里，不建在 `ModelRoutingExecutor`：降级时每个候选的每次尝试各一条，失败的那条是 ERROR、没有用量；embedding 分批时每批一条；重排在候选为空时不发请求，也就没有节点。没有有效父 span 时一律原样执行，WorkFlow 问答与文档摄取走同一批客户端，不会多出孤立的 trace。入口审核例外：它跑在根 span 之前，`AgentInputGuard` 用 `withDeferred` 放一个 sink，调用照常执行，节点名、用途、起止时刻与用量先记进 sink，随放行记录交给 Enrichment，补 `input_guard` 节点时用 `replay` 补成它下面的 generation；被拦截与审核失败不进 trace，这几次调用也就不记。这一层与压缩摘要、记忆 Judge 一样只记模型与用量，不记正文。
 
 `usage_details` 的键各家统一：`input`（已扣掉缓存命中与写入）、`input_cached_tokens`、`cache_creation_input_tokens`、`output` 四项互不重叠，`total` 是上游报的总计，不与分项相加。`cache_creation_input_tokens` 只在上游报了才写，缺这个键表示未知；`input_cached_tokens` 在 Agent 侧总会写（`ChatUsage` 是 int，分不出没报与 0），infra-ai 侧上游没报就不写。向量化报 `prompt_tokens`、重排只报 `total_tokens`，都写进 `input`，按 Token 计费。缓存写入的来源：Anthropic 原生接入取 `message_start` 的 `cache_creation_input_tokens`；OpenAI 兼容接入读 `prompt_tokens_details.cache_write_tokens`，ZenMux GPT 与 Kimi 会报，DeepSeek 与百炼不报。Agent 侧追踪层每次调用放一个接收器（`AgentTraceContextKeys.CACHE_WRITE_SINK`），模型适配层收尾时写回：主循环的流式调用经 Reactor 上下文传，Anthropic 适配器与 `OpenAIStreamCompletionTransport` 都认；压缩摘要与记忆 Judge 走非流式，OpenAI 兼容经 OTel 上下文传给 `execute`（靠官方中间件注册的调度钩子带到模型线程），Anthropic 读响应元数据。infra-ai 侧在 `writeUsage` 里直接读。
 
@@ -44,7 +45,7 @@ infra-ai 的节点建在各客户端真正发 HTTP 的方法里，不建在 `Mod
 
 回读：本机 Langfuse v4 的 `/api/public/traces`、`/observations`、`/sessions` 都返回 not available，只有 `/api/public/v2/observations` 能用，按 `sessionId` 过滤一次就能拿全；要用量与属性得带上 `fields=core,basic,time,usage,metadata,model`。
 
-没覆盖的：入口审核的模型调用（发生在根 span 之前，客户端没有当前 span 可写用量，只保留 `input_guard` 节点）。
+没覆盖的：入口审核用阿里云安全护栏时的调用（不经模型客户端，按次计费，`input_guard` 下没有 generation）。
 
 ## 排查漏答：顺着一条 trace 读检索链路
 

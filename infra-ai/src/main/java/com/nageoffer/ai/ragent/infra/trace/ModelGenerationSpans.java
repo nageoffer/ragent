@@ -29,7 +29,10 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.context.Scope;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -59,6 +62,8 @@ public final class ModelGenerationSpans {
 
 
     private static final ContextKey<String> PURPOSE_IN_CONTEXT = ContextKey.named("ragent.generation.purpose");
+    private static final ContextKey<List<DeferredGeneration>> DEFERRED = ContextKey.named("ragent.generation.deferred");
+    private static final ContextKey<AtomicReference<String>> DEFERRED_USAGE = ContextKey.named("ragent.generation.deferred_usage");
 
     private static final AttributeKey<String> OBSERVATION_TYPE = AttributeKey.stringKey("langfuse.observation.type");
     private static final AttributeKey<String> USAGE_DETAILS = AttributeKey.stringKey("langfuse.observation.usage_details");
@@ -77,14 +82,25 @@ public final class ModelGenerationSpans {
     }
 
     /**
+     * 这段上下文里没有父节点的模型调用不丢，记进 sink，等调用方有了父节点再用 {@link #replay} 补成 generation
+     * 只认同步调用：sink 不加锁，调用方在同一线程上读
+     */
+    public static Context withDeferred(Context context, List<DeferredGeneration> sink) {
+        return context.with(DEFERRED, sink);
+    }
+
+    /**
      * 当前没有有效 span 时原样执行：WorkFlow 问答与文档摄取也走这些客户端，不能各自变成孤立的根 trace
+     * 例外是调用方用 {@link #withDeferred} 声明了 sink，这时调用照常执行，节点信息与用量先记进 sink
      * 节点名前缀与用途按能力定：chat 与 jev 取调用方在上下文里声明的用途，没声明记 unknown；向量化与重排用途固定
      *
      * @param provider 配置里的供应商 ID，标明这笔调用由谁计费
      */
     public static <T> T trace(ModelCapability capability, String provider, String model, Supplier<T> call) {
         Context parent = Context.current();
-        if (!Span.fromContext(parent).getSpanContext().isValid()) {
+        boolean traced = Span.fromContext(parent).getSpanContext().isValid();
+        List<DeferredGeneration> sink = parent.get(DEFERRED);
+        if (!traced && sink == null) {
             return call.get();
         }
         String operation = switch (capability) {
@@ -98,8 +114,48 @@ public final class ModelGenerationSpans {
             case RERANK -> PURPOSE_RERANK;
             case CHAT, JEV -> parent.get(PURPOSE_IN_CONTEXT);
         };
-        return traceUnder(parent, model == null ? operation : operation + " " + model,
-                purpose == null ? PURPOSE_UNKNOWN : purpose, provider, model, span -> call.get());
+        String spanName = model == null ? operation : operation + " " + model;
+        String resolvedPurpose = purpose == null ? PURPOSE_UNKNOWN : purpose;
+        if (!traced) {
+            return defer(sink, parent, spanName, resolvedPurpose, provider, model, call);
+        }
+        return traceUnder(parent, spanName, resolvedPurpose, provider, model, span -> call.get());
+    }
+
+    private static <T> T defer(List<DeferredGeneration> sink, Context parent, String spanName, String purpose,
+                               String provider, String model, Supplier<T> call) {
+        AtomicReference<String> usage = new AtomicReference<>();
+        Instant startedAt = Instant.now();
+        String errorType = null;
+        try (Scope ignored = parent.with(DEFERRED_USAGE, usage).makeCurrent()) {
+            return call.get();
+        } catch (RuntimeException e) {
+            errorType = errorType(e);
+            throw e;
+        } finally {
+            sink.add(new DeferredGeneration(spanName, purpose, provider, model, startedAt, Instant.now(),
+                    usage.get(), errorType));
+        }
+    }
+
+    /**
+     * 把 sink 里记下的一次调用补成 parent 下的 generation，起止时刻用调用时记的
+     */
+    public static void replay(Context parent, DeferredGeneration generation) {
+        Span span = GlobalOpenTelemetry.getTracer(INSTRUMENTATION_SCOPE)
+                .spanBuilder(generation.spanName())
+                .setParent(parent)
+                .setStartTimestamp(generation.startedAt())
+                .startSpan();
+        describe(span, generation.purpose(), generation.provider(), generation.model());
+        if (generation.usageDetails() != null) {
+            span.setAttribute(USAGE_DETAILS, generation.usageDetails());
+        }
+        if (generation.errorType() != null) {
+            span.setStatus(StatusCode.ERROR);
+            span.setAttribute(ERROR_TYPE, generation.errorType());
+        }
+        span.end(generation.endedAt());
     }
 
     /**
@@ -113,6 +169,20 @@ public final class ModelGenerationSpans {
                 .spanBuilder(spanName)
                 .setParent(parent)
                 .startSpan();
+        describe(span, purpose, provider, model);
+        try (Scope ignored = parent.with(span).makeCurrent()) {
+            return call.apply(span);
+        } catch (RuntimeException e) {
+            span.setStatus(StatusCode.ERROR);
+            span.setAttribute(ERROR_TYPE, errorType(e));
+            span.recordException(e);
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+
+    private static void describe(Span span, String purpose, String provider, String model) {
         span.setAttribute(OBSERVATION_TYPE, "generation");
         span.setAttribute(PURPOSE, purpose);
         if (provider != null) {
@@ -121,25 +191,21 @@ public final class ModelGenerationSpans {
         if (model != null) {
             span.setAttribute(REQUEST_MODEL, model);
         }
-        try (Scope ignored = parent.with(span).makeCurrent()) {
-            return call.apply(span);
-        } catch (RuntimeException e) {
-            span.setStatus(StatusCode.ERROR);
-            span.setAttribute(ERROR_TYPE, e instanceof ModelClientException ex && ex.getErrorType() != null
-                    ? ex.getErrorType().name().toLowerCase(Locale.ROOT) : e.getClass().getName());
-            span.recordException(e);
-            throw e;
-        } finally {
-            span.end();
-        }
+    }
+
+    private static String errorType(RuntimeException e) {
+        return e instanceof ModelClientException ex && ex.getErrorType() != null
+                ? ex.getErrorType().name().toLowerCase(Locale.ROOT) : e.getClass().getName();
     }
 
     /**
-     * 把响应里的 usage 写到当前 generation 上，不在 generation 里时不解析
+     * 把响应里的 usage 写到当前 generation 上，延后记录的调用写进 sink 那条，两样都不在时不解析
      * 上游没报的项不写，不补 0；重排只报 total_tokens，它就是计费的输入量
      */
     public static void writeUsage(JsonObject response) {
-        if (!Span.current().isRecording() || response == null
+        Span span = Span.current();
+        AtomicReference<String> deferred = Context.current().get(DEFERRED_USAGE);
+        if ((!span.isRecording() && deferred == null) || response == null
                 || !(response.get("usage") instanceof JsonObject usage)) {
             return;
         }
@@ -147,8 +213,16 @@ public final class ModelGenerationSpans {
         Integer output = intOf(usage, "completion_tokens", "output_tokens");
         Integer total = intOf(usage, "total_tokens");
         JsonObject prompt = usage.get("prompt_tokens_details") instanceof JsonObject value ? value : new JsonObject();
-        writeUsage(Span.current(), input == null && output == null ? total : input, output,
+        String details = usageDetails(input == null && output == null ? total : input, output,
                 intOf(prompt, "cached_tokens"), intOf(prompt, "cache_write_tokens"), total);
+        if (details == null) {
+            return;
+        }
+        if (span.isRecording()) {
+            span.setAttribute(USAGE_DETAILS, details);
+        } else {
+            deferred.set(details);
+        }
     }
 
     /**
@@ -159,6 +233,14 @@ public final class ModelGenerationSpans {
      */
     public static void writeUsage(Span span, Integer input, Integer output, Integer cached, Integer cacheWrite,
                                   Integer total) {
+        String details = usageDetails(input, output, cached, cacheWrite, total);
+        if (details != null) {
+            span.setAttribute(USAGE_DETAILS, details);
+        }
+    }
+
+    private static String usageDetails(Integer input, Integer output, Integer cached, Integer cacheWrite,
+                                       Integer total) {
         JsonObject details = new JsonObject();
         if (input != null) {
             int safeCached = cached == null ? 0 : Math.max(0, Math.min(cached, input));
@@ -177,9 +259,14 @@ public final class ModelGenerationSpans {
         if (total != null) {
             details.addProperty("total", total);
         }
-        if (!details.isEmpty()) {
-            span.setAttribute(USAGE_DETAILS, details.toString());
-        }
+        return details.isEmpty() ? null : details.toString();
+    }
+
+    /**
+     * 根 span 建好之前发生的一次模型调用；usageDetails 是写好的 usage_details 串，上游没报用量时为空
+     */
+    public record DeferredGeneration(String spanName, String purpose, String provider, String model,
+                                     Instant startedAt, Instant endedAt, String usageDetails, String errorType) {
     }
 
     private static Integer intOf(JsonObject json, String... keys) {

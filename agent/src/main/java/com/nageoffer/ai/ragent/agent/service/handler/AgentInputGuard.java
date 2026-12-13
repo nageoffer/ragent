@@ -21,19 +21,26 @@ import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
 import com.nageoffer.ai.ragent.agent.service.AgentConversationService;
 import com.nageoffer.ai.ragent.agent.trace.AgentInputReviewContext;
+import com.nageoffer.ai.ragent.agent.trace.RagentAttributes;
 import com.nageoffer.ai.ragent.framework.errorcode.BaseErrorCode;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.framework.exception.ServiceException;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans.DeferredGeneration;
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
 import com.nageoffer.ai.ragent.rag.core.guard.InputRisk;
 import com.nageoffer.ai.ragent.rag.core.guard.InputRiskDetector;
 import com.nageoffer.ai.ragent.rag.core.guard.PreviousTurn;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -64,9 +71,13 @@ public class AgentInputGuard {
         Supplier<Optional<PreviousTurn>> previousTurn = StrUtil.isBlank(conversationId)
                 ? Optional::empty
                 : () -> conversationService.findPreviousTurn(conversationId, userId);
+        // 审核在本轮根节点建好之前，其间的模型调用先记下，由追踪 Middleware 补到 input_guard 下
+        List<DeferredGeneration> generations = new ArrayList<>();
+        Context reviewContext = ModelGenerationSpans.withDeferred(
+                ModelGenerationSpans.withPurpose(Context.current(), RagentAttributes.PURPOSE_INPUT_GUARD), generations);
         Instant startedAt = Instant.now();
         Set<InputRisk> risks;
-        try {
+        try (Scope ignored = reviewContext.makeCurrent()) {
             risks = detector.detect(question, previousTurn);
         } catch (RuntimeException e) {
             record("审核失败", "未判定", startedAt, Instant.now(), taskId, userId, conversationId);
@@ -76,7 +87,7 @@ public class AgentInputGuard {
         if (risks.isEmpty()) {
             String riskSummary = properties.getType() == InputGuardProperties.Type.NONE ? "未检测" : "无";
             record("已放行", riskSummary, startedAt, endedAt, taskId, userId, conversationId);
-            AgentInputReviewContext.set(startedAt, endedAt);
+            AgentInputReviewContext.set(startedAt, endedAt, generations);
             return;
         }
         String riskSummary = risks.stream()

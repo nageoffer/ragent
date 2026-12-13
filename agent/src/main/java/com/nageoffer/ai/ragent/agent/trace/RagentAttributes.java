@@ -124,6 +124,11 @@ public final class RagentAttributes {
     public static final String PURPOSE_MEMORY_JUDGE_BACKGROUND = "memory_judge_background";
 
     /**
+     * 入口审核的模型调用，发生在根节点之前，由追踪 Middleware 补到 input_guard 下
+     */
+    public static final String PURPOSE_INPUT_GUARD = "input_guard";
+
+    /**
      * 批次号，与 PG 块、SSE 帧里的 batchId 是同一个值，由 AgentToolExecutionFacts 独家生成
      */
     public static final AttributeKey<String> TOOL_BATCH_ID = AttributeKey.stringKey("ragent.tool.batch.id");
