@@ -147,8 +147,10 @@ public class AgentConversationSummarizer {
         if (ModelProvider.DEEP_SEEK.matches(provider) || ModelProvider.HUNYUAN.matches(provider)) {
             options.additionalBodyParam("thinking", Map.of("type", "disabled"));
         } else if (ModelProvider.KIMI.matches(provider)
+                || ModelProvider.ZENMUX.matches(provider)
+                || ModelProvider.ZENMUX_ANTHROPIC.matches(provider)
                 || ModelProvider.MINIMAX.matches(provider)) {
-            // Kimi K3 和 MiniMax 不支持 disabled，统一压到最低思考档位
+            // Kimi K3、ZenMux 代理的推理模型和 MiniMax 不支持 disabled，统一压到最低思考档位
             options.reasoningEffort("low");
         } else if (ModelProvider.ZHIPU.matches(provider)) {
             options.additionalBodyParam("thinking", Map.of("type", "disabled"));
