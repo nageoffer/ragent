@@ -27,7 +27,7 @@ import java.util.TimeZone;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * 售后窗口按日历日算：签收次日起第 N 个自然日 24:00 截止，签收钟点不影响截止日
+ * 售后窗口日历日计算与地址脱敏截断标记校验
  */
 class BitToolSupportTest {
 
@@ -85,5 +85,16 @@ class BitToolSupportTest {
                 BitToolSupport.returnWindow(at("2026-10-19T09:30"), LocalDate.parse("2026-11-03")));
         assertEquals("原订单售后窗口: 已签收 16 天；七天无理由已于 2026-10-26 截止；十五天质量问题已于 2026-11-03 截止",
                 BitToolSupport.returnWindow(at("2026-10-19T09:30"), LocalDate.parse("2026-11-04")));
+    }
+
+    @Test
+    void maskAddressMarksTruncatedSuffixOnlyWhenShortened() {
+        assertEquals("上海市浦东新区（后续地址已隐藏）",
+                BitToolSupport.maskAddress("上海市浦东新区张江高科技园区科苑路 88 号"));
+        assertEquals("上海市浦东新区", BitToolSupport.maskAddress("上海市浦东新区"));
+        assertEquals("海南省三沙市（后续地址已隐藏）",
+                BitToolSupport.maskAddress("海南省三沙市永兴岛北京路 1 号"));
+        assertEquals("海南省三沙市", BitToolSupport.maskAddress("海南省三沙市"));
+        assertEquals(BitToolSupport.EMPTY_FIELD, BitToolSupport.maskAddress("   "));
     }
 }
