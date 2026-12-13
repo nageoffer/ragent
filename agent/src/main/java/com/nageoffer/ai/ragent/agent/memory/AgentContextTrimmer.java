@@ -18,6 +18,7 @@
 package com.nageoffer.ai.ragent.agent.memory;
 
 import com.nageoffer.ai.ragent.agent.config.ConditionalOnAgentEngine;
+import com.nageoffer.ai.ragent.agent.skill.SkillLoadTool;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -64,14 +65,40 @@ public class AgentContextTrimmer {
      */
     private static final int EVICTED_INPUT_MAX_CHARS = 120;
 
+    /**
+     * 未过压缩水位时，回收字数至少是受影响历史的 3 倍才裁剪，避免为回收少量字数让一大段前缀缓存失效；3 是经验值
+     */
+    static final int CACHE_RECLAIM_MULTIPLIER = 3;
+
     private final AgentMemoryProperties memoryProperties;
+
+    /**
+     * 按当前保护规则试算净回收字符数，保留原文供摘要使用
+     */
+    public int reclaimableChars(List<Msg> messages) {
+        List<Cycle> cycles = splitCycles(messages);
+        Set<Integer> protectedCycles = protectedCycles(messages, cycles, memoryProperties.resolveKeepRecentCycles());
+        return collectCandidates(messages, cycles, protectedCycles, memoryProperties.getEvictableTools())
+                .stream().mapToInt(Candidate::reclaimable).sum();
+    }
 
     /**
      * 就地裁剪，返回替换映射供调用方同步上行列表
      */
     public TrimResult trimInPlace(List<Msg> messages) {
+        return trim(messages, false);
+    }
+
+    /**
+     * 压缩刚改写过头部，之后的前缀缓存本来就要重算；这时不看裁剪水位，直接清掉保留段里过了保护期的工具结果，免得过几轮再改写一次
+     */
+    public TrimResult trimAfterCompact(List<Msg> messages) {
+        return trim(messages, true);
+    }
+
+    private TrimResult trim(List<Msg> messages, boolean prefixAlreadyInvalidated) {
         int totalChars = AgentContextChars.total(messages);
-        if (totalChars <= memoryProperties.resolveTrimTriggerChars()) {
+        if (!prefixAlreadyInvalidated && totalChars <= memoryProperties.resolveTrimTriggerChars()) {
             return TrimResult.UNCHANGED;
         }
 
@@ -84,10 +111,24 @@ public class AgentContextTrimmer {
         }
 
         int reclaimable = candidates.stream().mapToInt(Candidate::reclaimable).sum();
+        if (!prefixAlreadyInvalidated
+                && totalChars <= memoryProperties.resolveCompactTriggerChars()
+                && reclaimable < invalidatedCacheChars(messages, candidates, reclaimable) * CACHE_RECLAIM_MULTIPLIER) {
+            return TrimResult.UNCHANGED;
+        }
         Map<Msg, Msg> replacements = apply(messages, candidates);
         log.info("上下文裁剪完成, 总字符: {} -> {}, 命中消息: {}, 工具结果: {}",
                 totalChars, totalChars - reclaimable, replacements.size(), candidates.size());
         return new TrimResult(reclaimable, replacements);
+    }
+
+    /**
+     * 最早改写位置之后、末条新消息之前的受影响历史后缀字符估计；改写后这部分失去原有前缀缓存匹配
+     */
+    private int invalidatedCacheChars(List<Msg> messages, List<Candidate> candidates, int reclaimable) {
+        int firstTouched = candidates.stream().mapToInt(Candidate::msgIndex).min().orElse(messages.size());
+        int cachedEnd = Math.max(firstTouched, messages.size() - 1);
+        return Math.max(0, AgentContextChars.total(messages.subList(firstTouched, cachedEnd)) - reclaimable);
     }
 
     /**
@@ -166,8 +207,9 @@ public class AgentContextTrimmer {
             Map<String, String> inputs = toolInputs(messages.get(cycle.startIndex()));
             for (int msgIndex : cycle.toolIndexes()) {
                 for (ToolResultBlock block : messages.get(msgIndex).getContentBlocks(ToolResultBlock.class)) {
-                    // 工具名为空即框架级错误结果，跳过
-                    if (block.getName() == null || !evictableTools.contains(block.getName()) || isEvicted(block)) {
+                    // 工具名为空即框架级错误结果；技能手册靠元数据解锁写工具，不裁剪正文
+                    if (block.getName() == null || SkillLoadTool.TOOL_NAME.equals(block.getName())
+                            || !evictableTools.contains(block.getName()) || isEvicted(block)) {
                         continue;
                     }
                     int originChars = AgentContextChars.ofOutput(block);
