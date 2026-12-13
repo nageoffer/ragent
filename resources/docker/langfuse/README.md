@@ -8,7 +8,9 @@
 docker compose -f langfuse-stack-v4.compose.yaml up -d
 ```
 
-六个容器全部 healthy 后，浏览器打开 <http://localhost:3000>，用 `admin@ragent.dev` / `admintrace` 登录，项目 `ragent-service` 已经建好。
+六个容器都起来后，浏览器打开 <http://localhost:3000>，用 `admin@ragent.dev` / `admintrace` 登录，项目 `ragent-service` 已经建好。
+
+web 与 worker 没配 healthcheck，`ps` 里只有另外四个会显示 healthy；web 是否就绪看 `curl http://localhost:3000/api/public/health` 是否返回 `"status":"OK"`。
 
 ## 组件与端口
 
