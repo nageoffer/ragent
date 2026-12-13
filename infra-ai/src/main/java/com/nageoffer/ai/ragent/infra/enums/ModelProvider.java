@@ -64,6 +64,16 @@ public enum ModelProvider {
     KIMI("kimi"),
 
     /**
+     * 智谱开放平台
+     */
+    ZHIPU("zhipu"),
+
+    /**
+     * MiniMax 开放平台
+     */
+    MINIMAX("minimax"),
+
+    /**
      * ZenMux 聚合网关
      */
     ZENMUX("zenmux"),

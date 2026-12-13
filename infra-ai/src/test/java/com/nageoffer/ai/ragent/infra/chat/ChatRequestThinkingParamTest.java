@@ -144,7 +144,7 @@ class ChatRequestThinkingParamTest {
     }
 
     /**
-     * thinking 对象同样是私有扩展，只许发给 DeepSeek 和混元
+     * 百炼、AIHubMix、Ollama 不使用 thinking 对象
      */
     @Test
     void otherProvidersShouldNeverCarryThinkingObject() {

@@ -246,6 +246,16 @@ ai:
       api-key: ${MOONSHOT_API_KEY:}
       endpoints:
         chat: /v1/chat/completions
+    zhipu:
+      url: https://open.bigmodel.cn
+      api-key: ${ZHIPU_API_KEY:}
+      endpoints:
+        chat: /api/paas/v4/chat/completions
+    minimax:
+      url: https://api.minimax.cn
+      api-key: ${MINIMAX_API_KEY:}
+      endpoints:
+        chat: /v1/chat/completions
     zenmux:
       url: https://zenmux.ai
       api-key: ${ZENMUX_API_KEY:}
