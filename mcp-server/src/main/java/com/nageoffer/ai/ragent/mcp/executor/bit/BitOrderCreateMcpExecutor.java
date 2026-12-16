@@ -99,12 +99,11 @@ public class BitOrderCreateMcpExecutor {
                 .optional(string("couponCode", "要使用的优惠券编码，来自券包查询。能否使用最终由本工具判定，"
                         + "下单前可用券包查询试算")
                         .title("优惠券编码"))
-                .optional(string("receiverName", "收货人姓名，不传则沿用该用户最近一笔订单的收货信息（按下单时间取，不论订单状态）")
+                .optional(string("receiverName", "用户指定的收货人姓名。未指定时省略，由系统沿用最近一笔订单的姓名（按下单时间取，不论订单状态）")
                         .title("收货人"))
-                .optional(string("receiverPhone", "收货手机号，不传则沿用最近一笔订单的。查询返回的手机号是打码的，不要拿打码值回填")
+                .optional(string("receiverPhone", "用户指定的收货手机号。未指定时省略，由系统沿用最近一笔订单的号码，不回填查询原值")
                         .title("收货手机号"))
-                .optional(string("receiverAddress", "完整收货地址，要到门牌号，不传则沿用最近一笔订单的。"
-                        + "查询返回的地址只到区级，不要拿它拼出「完整」地址")
+                .optional(string("receiverAddress", "用户指定的完整收货地址，须到门牌号。未指定时省略，由系统沿用最近一笔订单的地址，不回填查询原值")
                         .title("收货地址"))
                 .build();
 
@@ -304,8 +303,6 @@ public class BitOrderCreateMcpExecutor {
 
     /**
      * 确认卡上追加的预览字段：商品逐行、合计、券（没用券写明未使用）、预计实付、收货信息；不成立时只给一行原因
-     * <p>
-     * 卡片直接展示给下单用户本人，地址按订单数据写全，手机号照常打码
      */
     static List<McpToolResults.PreviewField> previewFields(Quote quote) {
         List<McpToolResults.PreviewField> fields = new ArrayList<>();
@@ -327,7 +324,8 @@ public class BitOrderCreateMcpExecutor {
         fields.add(new McpToolResults.PreviewField("预计实付", BitToolSupport.money(quote.payAmount())));
         Receiver receiver = quote.receiver();
         fields.add(new McpToolResults.PreviewField("收货信息", String.format("%s / %s / %s",
-                receiver.name(), BitToolSupport.maskPhone(receiver.phone()), receiver.address())));
+                BitToolSupport.field(receiver.name()), BitToolSupport.field(receiver.phone()),
+                BitToolSupport.field(receiver.address()))));
         return fields;
     }
 
@@ -412,12 +410,9 @@ public class BitOrderCreateMcpExecutor {
         }
         sb.append(String.format("应付金额: %s%n%n", BitToolSupport.money(payAmount)));
 
-        // 本轮用户自己给的原样回显，沿用历史订单的那几项照旧打码
-        sb.append(String.format("收货人: %s%n", receiver.name()));
-        sb.append(String.format("手机号: %s%n", input.phone() != null
-                ? receiver.phone() : BitToolSupport.maskPhone(receiver.phone())));
-        sb.append(String.format("收货地址: %s%n", input.address() != null
-                ? receiver.address() : BitToolSupport.maskAddress(receiver.address())));
+        sb.append(String.format("收货人: %s%n", BitToolSupport.field(receiver.name())));
+        sb.append(String.format("手机号: %s%n", BitToolSupport.field(receiver.phone())));
+        sb.append(String.format("收货地址: %s%n", BitToolSupport.field(receiver.address())));
         if (!input.complete()) {
             sb.append("（未填写的收货信息沿用了最近一笔订单）\n");
         }

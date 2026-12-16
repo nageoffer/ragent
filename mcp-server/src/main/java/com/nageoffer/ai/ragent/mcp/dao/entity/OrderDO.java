@@ -89,12 +89,12 @@ public class OrderDO {
     private String receiverName;
 
     /**
-     * 收货手机号，查询工具返回前打码
+     * 收货手机号
      */
     private String receiverPhone;
 
     /**
-     * 收货地址，查询工具返回时只到区级
+     * 收货地址
      */
     private String receiverAddress;
 

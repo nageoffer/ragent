@@ -168,8 +168,8 @@ public class BitOrderQueryMcpExecutor {
         }
         sb.append(String.format("%s: %s%n", amountLabel(head), BitToolSupport.money(head.getPayAmount())));
 
-        sb.append(String.format("%n收货信息: %s | %s | %s%n", head.getReceiverName(),
-                BitToolSupport.maskPhone(head.getReceiverPhone()), BitToolSupport.maskAddress(head.getReceiverAddress())));
+        sb.append(String.format("%n收货信息: %s | %s | %s%n", BitToolSupport.field(head.getReceiverName()),
+                BitToolSupport.field(head.getReceiverPhone()), BitToolSupport.field(head.getReceiverAddress())));
         sb.append(String.format("运单号: %s%n", head.getTrackingNo() == null ? "尚未发货" : head.getTrackingNo()));
 
         if (head.getReceiveTime() != null) {

@@ -78,10 +78,9 @@ public class BitOrderAddressMcpExecutor {
                         .title("订单号"))
                 .optional(string("receiverName", "新的收货人姓名，不改则不要传")
                         .title("收货人"))
-                .optional(string("receiverPhone", "新的收货手机号，不改则不要传。查询返回的手机号是打码的，不要拿打码值回填")
+                .optional(string("receiverPhone", "用户要改用的新手机号，不改则省略，不回填查询原值")
                         .title("收货手机号"))
-                .optional(string("receiverAddress", "新的完整收货地址，要到门牌号，不改则不要传。"
-                        + "查询返回的地址只到区级，不要拿它拼出「完整」地址")
+                .optional(string("receiverAddress", "用户要改用的完整收货地址，须到门牌号，不改则省略，不回填查询原值")
                         .title("收货地址"))
                 .build();
 
@@ -165,8 +164,6 @@ public class BitOrderAddressMcpExecutor {
 
     /**
      * 本轮用户自己给的值原样回显，没传的那几项只说未变动
-     * <p>
-     * 库里存的收货信息该打码还是打码，但刚从用户嘴里过来的值再打码，用户就无从确认存对没有
      */
     private String buildReceipt(String orderNo, String status, String name, String phone, String address) {
         List<String> changed = new ArrayList<>();

@@ -34,7 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 比特严选各执行器共用的打码、排版与取参
+ * 比特严选各执行器共用的排版与取参
  */
 final class BitToolSupport {
 
@@ -55,13 +55,6 @@ final class BitToolSupport {
      * 逗号、顿号、中文逗号和空白都当分隔符：模型写哪一种都得认
      */
     private static final String CSV_SEPARATOR = "[,，、\\s]+";
-
-    /**
-     * 地址截到区级时认的收尾字，「区」排在「市」前面是因为要的是区不是市
-     */
-    private static final List<String> DISTRICT_SUFFIXES = List.of("区", "县", "旗", "市");
-
-    private static final String ADDRESS_HIDDEN_SUFFIX = "（后续地址已隐藏）";
 
     private BitToolSupport() {
     }
@@ -85,39 +78,8 @@ final class BitToolSupport {
         return McpToolResults.error(message);
     }
 
-    /**
-     * 手机号留前 3 后 4；认不出的短号码退化成只留首尾，不能因为格式陌生就原样吐出去
-     */
-    static String maskPhone(String phone) {
-        if (StrUtil.isBlank(phone)) {
-            return EMPTY_FIELD;
-        }
-        String trimmed = StrUtil.trim(phone);
-        return trimmed.length() > 7
-                ? StrUtil.hide(trimmed, 3, trimmed.length() - 4)
-                : StrUtil.hide(trimmed, 1, Math.max(1, trimmed.length() - 1));
-    }
-
-    /**
-     * 地址只到区级并显式标记截断，取第一个收尾字而不是最后一个
-     * <p>
-     * 「浦东新区张江高科技园区」里最后那个「区」已经精确到园区了，按最后一个截等于没打码
-     */
-    static String maskAddress(String address) {
-        if (StrUtil.isBlank(address)) {
-            return EMPTY_FIELD;
-        }
-        String trimmed = StrUtil.trim(address);
-        for (String suffix : DISTRICT_SUFFIXES) {
-            int index = trimmed.indexOf(suffix);
-            if (index > 0) {
-                String visible = trimmed.substring(0, index + suffix.length());
-                return visible.length() < trimmed.length()
-                        ? visible + ADDRESS_HIDDEN_SUFFIX : visible;
-            }
-        }
-        return trimmed.length() > 6
-                ? trimmed.substring(0, 6) + ADDRESS_HIDDEN_SUFFIX : trimmed;
+    static String field(String value) {
+        return StrUtil.isBlank(value) ? EMPTY_FIELD : StrUtil.trim(value);
     }
 
     static String money(BigDecimal amount) {

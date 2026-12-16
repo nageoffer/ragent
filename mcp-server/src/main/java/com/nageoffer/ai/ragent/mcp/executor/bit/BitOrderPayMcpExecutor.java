@@ -154,9 +154,6 @@ public class BitOrderPayMcpExecutor {
         return previewFields(order, items);
     }
 
-    /**
-     * 卡片直接展示给下单用户本人，地址按订单数据写全，手机号照常打码
-     */
     static List<McpToolResults.PreviewField> previewFields(OrderDO order, List<OrderItemDO> items) {
         List<McpToolResults.PreviewField> fields = new ArrayList<>();
         fields.add(new McpToolResults.PreviewField("订单状态", order.getStatus()));
@@ -168,8 +165,8 @@ public class BitOrderPayMcpExecutor {
         }
         fields.add(new McpToolResults.PreviewField("应付金额", BitToolSupport.money(order.getPayAmount())));
         fields.add(new McpToolResults.PreviewField("收货信息", String.format("%s / %s / %s",
-                order.getReceiverName(), BitToolSupport.maskPhone(order.getReceiverPhone()),
-                order.getReceiverAddress())));
+                BitToolSupport.field(order.getReceiverName()), BitToolSupport.field(order.getReceiverPhone()),
+                BitToolSupport.field(order.getReceiverAddress()))));
         return fields;
     }
 
