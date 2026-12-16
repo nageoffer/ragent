@@ -232,8 +232,9 @@ public class MarkdownDocumentParser implements DocumentParser {
             List<String> items = new ArrayList<>();
             Node child = listNode.getFirstChild();
             while (child != null) {
-                if (child instanceof ListItem) {
-                    items.add(extractInlineText(child).trim());
+                if (child instanceof ListItem item) {
+                    // 顶层标记由 BlockTextRenderer 与 ListChunker 从 1 起编号补上，项内续行按同一标记宽度缩进
+                    items.add(extractListItemText(item, listMarker(ordered, items.size() + 1).length()));
                 }
                 child = child.getNext();
             }
@@ -295,6 +296,74 @@ public class MarkdownDocumentParser implements DocumentParser {
             child = child.getNext();
         }
         return sb.toString();
+    }
+
+    /**
+     * 列表项文本：首段沿用行内拼接，其后的段落与子列表各起一行
+     * <p>
+     * 子列表不并到首行：父项没有正文时首行留空，子项才不会顶上父项的编号
+     * <p>
+     * 两个子列表之间空一行保住分组边界，中间的分隔线不产生文本、分组仍算相邻；
+     * {@code indent} 是父项留给本项的缩进，子项另由 {@code extractNestedListText} 按自己的标记宽度挪位
+     */
+    private static String extractListItemText(ListItem item, int indent) {
+        StringBuilder sb = new StringBuilder();
+        boolean previousWasList = false;
+        Node child = item.getFirstChild();
+        while (child != null) {
+            boolean nestedList = child instanceof BulletList || child instanceof OrderedList;
+            String text = nestedList ? extractNestedListText(child) : extractInlineText(child).trim();
+            if (!text.isEmpty()) {
+                if (sb.isEmpty() && !nestedList) {
+                    sb.append(text);
+                } else {
+                    if (nestedList && previousWasList) {
+                        sb.append('\n');
+                    }
+                    sb.append('\n').append(indentLines(text, indent));
+                }
+                previousWasList = nestedList;
+            }
+            child = child.getNext();
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 子列表文本：逐项带上自己的标记，首行之外的行挪到标记宽度下，有序列表沿用原文起始编号
+     */
+    private static String extractNestedListText(Node listNode) {
+        boolean ordered = listNode instanceof OrderedList;
+        int number = ordered ? ((OrderedList) listNode).getMarkerStartNumber() : 1;
+        StringBuilder sb = new StringBuilder();
+        Node child = listNode.getFirstChild();
+        while (child != null) {
+            if (child instanceof ListItem item) {
+                String marker = listMarker(ordered, number++);
+                if (!sb.isEmpty()) {
+                    sb.append('\n');
+                }
+                sb.append(marker).append(shiftLines(extractListItemText(item, 0), marker.length()));
+            }
+            child = child.getNext();
+        }
+        return sb.toString();
+    }
+
+    private static String listMarker(boolean ordered, int number) {
+        return ordered ? number + ". " : "- ";
+    }
+
+    private static String indentLines(String text, int indent) {
+        String pad = " ".repeat(indent);
+        return pad + text.replace("\n", "\n" + pad);
+    }
+
+    /**
+     * 首行不动，其余各行补 {@code indent} 格
+     */
+    private static String shiftLines(String text, int indent) {
+        return text.replace("\n", "\n" + " ".repeat(indent));
     }
 
     private static void appendInline(StringBuilder sb, Node node) {

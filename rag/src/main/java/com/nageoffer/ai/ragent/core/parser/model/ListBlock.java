@@ -21,6 +21,8 @@ import java.util.List;
 
 /**
  * 列表 Block：由 ListChunker 处理，短列表 atomic、长列表按项分组
+ *
+ * @param items 顶层项文本，不含标记；子列表与后续段落以换行加缩进留在所属项内，标记由消费端从 1 起编号补上
  */
 public record ListBlock(
         Provenance provenance,
