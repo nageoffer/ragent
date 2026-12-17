@@ -18,11 +18,13 @@
 package com.nageoffer.ai.ragent.agent.trace;
 
 import com.alibaba.ttl.TransmittableThreadLocal;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans.DeferredGeneration;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
- * 入口审核放行时的起止时刻，审核写、追踪 Middleware 读，补成本轮 trace 根节点下的 input_guard
+ * 入口审核放行时的起止时刻与其间的模型调用，审核写、追踪 Middleware 读，补成本轮 trace 根节点下的 input_guard
  * <p>
  * 审核与 onAgent 在同一请求线程上先后同步执行（订阅不切线程），所以写进去的就是这一轮的
  */
@@ -33,8 +35,8 @@ public final class AgentInputReviewContext {
     private AgentInputReviewContext() {
     }
 
-    public static void set(Instant startedAt, Instant endedAt) {
-        CONTEXT.set(new InputReview(startedAt, endedAt));
+    public static void set(Instant startedAt, Instant endedAt, List<DeferredGeneration> generations) {
+        CONTEXT.set(new InputReview(startedAt, endedAt, List.copyOf(generations)));
     }
 
     /**
@@ -46,6 +48,6 @@ public final class AgentInputReviewContext {
         return review;
     }
 
-    public record InputReview(Instant startedAt, Instant endedAt) {
+    public record InputReview(Instant startedAt, Instant endedAt, List<DeferredGeneration> generations) {
     }
 }

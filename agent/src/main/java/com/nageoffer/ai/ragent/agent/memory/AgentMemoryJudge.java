@@ -167,8 +167,12 @@ public class AgentMemoryJudge {
             options.additionalBodyParam("thinking", Map.of("type", "enabled"));
             // 经实际测试，默认思考深度和 low 均能较好处理，为减少耗时做此处理，单次调用耗时平均减少约 15%
             options.reasoningEffort("low");
-        } else if (ModelProvider.KIMI.matches(agentProperties.getChat().getProvider())) {
-            // Kimi 思考常开，与 DeepSeek 同取 low；temperature 由 KimiFormatter 摘掉
+        } else if (ModelProvider.KIMI.matches(agentProperties.getChat().getProvider())
+                || ModelProvider.MINIMAX.matches(agentProperties.getChat().getProvider())) {
+            // Kimi / MiniMax 思考常开，取 low 控耗时
+            options.reasoningEffort("low");
+        } else if (ModelProvider.ZHIPU.matches(agentProperties.getChat().getProvider())) {
+            options.additionalBodyParam("thinking", Map.of("type", "enabled"));
             options.reasoningEffort("low");
         }
         return options.build();

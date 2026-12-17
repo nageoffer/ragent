@@ -246,6 +246,16 @@ ai:
       api-key: ${MOONSHOT_API_KEY:}
       endpoints:
         chat: /v1/chat/completions
+    zhipu:
+      url: https://open.bigmodel.cn
+      api-key: ${ZHIPU_API_KEY:}
+      endpoints:
+        chat: /api/paas/v4/chat/completions
+    minimax:
+      url: https://api.minimax.cn
+      api-key: ${MINIMAX_API_KEY:}
+      endpoints:
+        chat: /v1/chat/completions
     atlascloud:
       url: ${ATLASCLOUD_BASE_URL:${ATLAS_CLOUD_BASE_URL:https://api.atlascloud.ai}}
       api-key: ${ATLASCLOUD_API_KEY:${ATLAS_CLOUD_API_KEY:}}

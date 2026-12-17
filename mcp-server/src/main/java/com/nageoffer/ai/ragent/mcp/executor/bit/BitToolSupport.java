@@ -61,6 +61,8 @@ final class BitToolSupport {
      */
     private static final List<String> DISTRICT_SUFFIXES = List.of("区", "县", "旗", "市");
 
+    private static final String ADDRESS_HIDDEN_SUFFIX = "（后续地址已隐藏）";
+
     private BitToolSupport() {
     }
 
@@ -97,7 +99,7 @@ final class BitToolSupport {
     }
 
     /**
-     * 地址只到区级，取第一个收尾字而不是最后一个
+     * 地址只到区级并显式标记截断，取第一个收尾字而不是最后一个
      * <p>
      * 「浦东新区张江高科技园区」里最后那个「区」已经精确到园区了，按最后一个截等于没打码
      */
@@ -109,10 +111,13 @@ final class BitToolSupport {
         for (String suffix : DISTRICT_SUFFIXES) {
             int index = trimmed.indexOf(suffix);
             if (index > 0) {
-                return trimmed.substring(0, index + suffix.length());
+                String visible = trimmed.substring(0, index + suffix.length());
+                return visible.length() < trimmed.length()
+                        ? visible + ADDRESS_HIDDEN_SUFFIX : visible;
             }
         }
-        return trimmed.length() > 6 ? trimmed.substring(0, 6) : trimmed;
+        return trimmed.length() > 6
+                ? trimmed.substring(0, 6) + ADDRESS_HIDDEN_SUFFIX : trimmed;
     }
 
     static String money(BigDecimal amount) {

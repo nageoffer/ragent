@@ -324,13 +324,30 @@ class AgentConversationSummarizerTest {
     }
 
     @Test
+    void shouldLowerReasoningEffortForZenMuxUpstreams() {
+        for (String provider : List.of("zenmux", "zenmux-anthropic")) {
+            setUp();
+            agentProperties.getChat().setProvider(provider);
+            answer("邮件已起草，尚未发出");
+
+            summarizer.summarize(MATERIAL, null, RUN);
+
+            GenerateOptions options = captureOptions();
+            assertThat(options.getReasoningEffort()).as(provider).isEqualTo("low");
+            assertThat(options.getAdditionalBodyParams()).as(provider).doesNotContainKey("thinking");
+        }
+    }
+
+    @Test
     void shouldNotSendThinkingParamToOtherProviders() {
         agentProperties.getChat().setProvider("bailian");
         answer("邮件已起草，尚未发出");
 
         summarizer.summarize(MATERIAL, null, RUN);
 
-        assertThat(captureOptions().getAdditionalBodyParams()).doesNotContainKey("thinking");
+        GenerateOptions options = captureOptions();
+        assertThat(options.getReasoningEffort()).isNull();
+        assertThat(options.getAdditionalBodyParams()).doesNotContainKey("thinking");
     }
 
     private GenerateOptions captureOptions() {

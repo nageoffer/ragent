@@ -40,6 +40,8 @@ import io.agentscope.extensions.model.openai.compat.deepseek.DeepSeekFormatter;
 import io.agentscope.extensions.model.openai.compat.kimi.KimiFormatter;
 import io.agentscope.extensions.model.openai.formatter.OpenAIChatFormatter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -69,6 +71,67 @@ class AgentEngineConfigurationTest {
         assertThat(formatterOf("hunyuan", "hy4"))
                 .isInstanceOf(OpenAIChatFormatter.class)
                 .isNotInstanceOf(ZenMuxFormatter.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zhipu, glm-5.4, /api/paas/v4/chat/completions",
+            "minimax, MiniMax-M4, /v1/chat/completions",
+            "bailian, qwen4-max, /compatible-mode/v1/chat/completions"
+    })
+    void shouldSendToolResultWithModelReasoning(String provider, String model, String endpoint) {
+        ProductionModels.Gateway gateway = new ProductionModels.Gateway()
+                .thenStream(List.of(
+                        """
+                        {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"先查询订单"}}]}
+                        """.strip(),
+                        """
+                        {"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"query_order","arguments":"{}"}}]}}]}
+                        """.strip(),
+                        """
+                        {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+                        """.strip()))
+                .thenStream(List.of(
+                        """
+                        {"id":"c2","choices":[{"index":0,"delta":{"role":"assistant","content":"订单已发货"}}]}
+                        """.strip(),
+                        """
+                        {"id":"c2","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+                        """.strip()));
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerTool(new Tools());
+
+        ReActAgent.builder().name("RagentAI").sysPrompt("你是售后客服")
+                .model(ProductionModels.build(provider, model, endpoint, gateway))
+                .generateOptions(GenerateOptions.builder().reasoningEffort("high").build())
+                .toolkit(toolkit).maxIters(3).maxRetries(1)
+                .stateStore(new InMemoryAgentStateStore()).build()
+                .call("查订单", RuntimeContext.builder().userId("u-1").sessionId("c-1").build())
+                .block(Duration.ofSeconds(10));
+
+        assertThat(gateway.requests).hasSize(2);
+        JSONObject firstRequest = JSONUtil.parseObj(gateway.requests.get(0));
+        assertThat(firstRequest.getStr("model")).isEqualTo(model);
+        assertThat(firstRequest.getStr("reasoning_effort")).isEqualTo("high");
+        if ("zhipu".equals(provider)) {
+            assertThat(firstRequest.containsKey("stream_options")).isFalse();
+            assertThat(firstRequest.getJSONArray("messages").toList(JSONObject.class))
+                    .allSatisfy(message -> assertThat(message.containsKey("name")).isFalse());
+        }
+        if ("minimax".equals(provider)) {
+            assertThat(firstRequest.getBool("reasoning_split")).isTrue();
+        }
+        assertThat(JSONUtil.parseObj(gateway.lastRequest()).getJSONArray("messages").toList(JSONObject.class))
+                .anySatisfy(message -> {
+                    assertThat(message.getStr("role")).isEqualTo("assistant");
+                    assertThat(message.getStr("reasoning_content")).isEqualTo("先查询订单");
+                    assertThat(message.getJSONArray("tool_calls").getJSONObject(0).getStr("id")).isEqualTo("call_1");
+                })
+                .anySatisfy(message -> {
+                    assertThat(message.getStr("role")).isEqualTo("tool");
+                    assertThat(message.getStr("tool_call_id")).isEqualTo("call_1");
+                    assertThat(message.getStr("content")).contains("已发货");
+                });
     }
 
     /**

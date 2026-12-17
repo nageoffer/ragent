@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.agent.config;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.agent.dao.mapper.AgentStateMapper;
 import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
+import com.nageoffer.ai.ragent.agent.model.MiniMaxReasoningFormatter;
 import com.nageoffer.ai.ragent.agent.model.OpenAIStreamCompletionTransport;
 import com.nageoffer.ai.ragent.agent.model.ZenMuxFormatter;
 import com.nageoffer.ai.ragent.agent.model.ZenMuxGeminiThoughtSignatureTransport;
@@ -31,6 +32,7 @@ import io.agentscope.core.model.transport.HttpTransport;
 import io.agentscope.core.model.transport.HttpTransportFactory;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.extensions.model.openai.compat.deepseek.DeepSeekFormatter;
+import io.agentscope.extensions.model.openai.compat.glm.GLMFormatter;
 import io.agentscope.extensions.model.openai.compat.kimi.KimiFormatter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -119,6 +121,10 @@ public class AgentEngineConfiguration {
             builder.formatter(new DeepSeekFormatter());
         } else if (ModelProvider.KIMI.matches(providerId)) {
             builder.formatter(new KimiFormatter());
+        } else if (ModelProvider.ZHIPU.matches(providerId)) {
+            builder.formatter(new GLMFormatter());
+        } else if (ModelProvider.MINIMAX.matches(providerId)) {
+            builder.formatter(new MiniMaxReasoningFormatter());
         } else if (ModelProvider.ZENMUX.matches(providerId)) {
             builder.formatter(new ZenMuxFormatter());
         }

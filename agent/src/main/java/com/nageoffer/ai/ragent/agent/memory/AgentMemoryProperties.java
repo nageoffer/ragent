@@ -36,7 +36,7 @@ import java.util.List;
 public class AgentMemoryProperties {
 
     /**
-     * 裁剪门：过半即动手，只把老工具结果换成占位
+     * 裁剪门：过半且回收量够大才动手，只把老工具结果换成占位
      */
     private static final double TRIM_TRIGGER_RATIO = 0.5D;
 

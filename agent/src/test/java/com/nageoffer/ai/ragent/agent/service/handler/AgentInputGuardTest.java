@@ -20,12 +20,17 @@ package com.nageoffer.ai.ragent.agent.service.handler;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.nageoffer.ai.ragent.agent.service.AgentConversationService;
 import com.nageoffer.ai.ragent.agent.trace.AgentInputReviewContext;
+import com.nageoffer.ai.ragent.agent.trace.RagentAttributes;
 import com.nageoffer.ai.ragent.framework.exception.ClientException;
 import com.nageoffer.ai.ragent.framework.exception.ServiceException;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
+import com.nageoffer.ai.ragent.infra.enums.ModelCapability;
 import com.nageoffer.ai.ragent.infra.jev.JevClient;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.InputGuardConfiguration;
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
 import com.nageoffer.ai.ragent.rag.core.guard.InputRisk;
@@ -94,6 +99,28 @@ class AgentInputGuardTest {
         assertThat(review.endedAt()).isAfterOrEqualTo(review.startedAt());
         verify(conversationService, never()).findPreviousTurn(anyString(), anyString());
         assertThat(auditLine()).startsWith("用户请求已放行").contains("风险：无", "审核方式：大模型", "会话ID：无");
+    }
+
+    /**
+     * 审核时还没有本轮根节点，模型调用连同用量记进放行记录，用途标 input_guard，由追踪补成 generation
+     */
+    @Test
+    void shouldKeepModelCallsOfPassedReviewForTrace() {
+        JsonObject response = JsonParser.parseString(
+                "{\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":8,\"total_tokens\":128}}").getAsJsonObject();
+
+        guard((question, previousTurn) -> ModelGenerationSpans.trace(ModelCapability.CHAT, "bailian", "qwen4-35b-a3b", () -> {
+            ModelGenerationSpans.writeUsage(response);
+            return Set.<InputRisk>of();
+        })).check("t-1", USER_ID, null, "你好");
+
+        assertThat(AgentInputReviewContext.take().generations()).singleElement().satisfies(generation -> {
+            assertThat(generation.spanName()).isEqualTo("chat qwen4-35b-a3b");
+            assertThat(generation.purpose()).isEqualTo(RagentAttributes.PURPOSE_INPUT_GUARD);
+            assertThat(generation.provider()).isEqualTo("bailian");
+            assertThat(generation.usageDetails()).isEqualTo("{\"input\":120,\"output\":8,\"total\":128}");
+            assertThat(generation.endedAt()).isAfterOrEqualTo(generation.startedAt());
+        });
     }
 
     @Test

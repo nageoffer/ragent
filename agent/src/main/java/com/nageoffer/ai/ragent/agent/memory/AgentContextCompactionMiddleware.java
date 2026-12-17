@@ -68,14 +68,16 @@ public class AgentContextCompactionMiddleware implements MiddlewareBase {
     }
 
     /**
-     * 摘要启用且末条为用户消息、超过压缩水位时才尝试压缩
+     * 摘要启用且末条为用户消息、超过压缩水位，只靠裁剪又回不到裁剪水位时才尝试压缩
      */
     private boolean shouldCompact(List<Msg> messages) {
         if (!memoryProperties.isSummaryEnabled()
                 || messages.isEmpty() || messages.get(messages.size() - 1).getRole() != MsgRole.USER) {
             return false;
         }
-        return AgentContextChars.total(messages) > memoryProperties.resolveCompactTriggerChars();
+        int total = AgentContextChars.total(messages);
+        return total > memoryProperties.resolveCompactTriggerChars()
+                && total - trimmer.reclaimableChars(messages) > memoryProperties.resolveTrimTriggerChars();
     }
 
     /**
@@ -87,14 +89,26 @@ public class AgentContextCompactionMiddleware implements MiddlewareBase {
             log.warn("上行列表与上下文对不上, 本轮不压缩, 上行: {}, 上下文: {}", input.messages().size(), messages.size());
             return Mono.just(trimToolResults(messages, input, context));
         }
-        return Mono.fromCallable(() -> compactor.compactInPlace(messages, context)
-                        ? rebuild(input, messages, prefix)
-                        : trimToolResults(messages, input, context))
+        return Mono.fromCallable(() -> {
+                    if (!compactor.compactInPlace(messages, context)) {
+                        return trimToolResults(messages, input, context);
+                    }
+                    trimRetainedTail(messages, context);
+                    return rebuild(input, messages, prefix);
+                })
                 .subscribeOn(Schedulers.boundedElastic())
                 .onErrorResume(e -> {
                     log.warn("上下文压缩异常, 本轮退回工具结果裁剪, sessionId: {}", context.getSessionId(), e);
                     return Mono.fromCallable(() -> trimToolResults(messages, input, context));
                 });
+    }
+
+    private void trimRetainedTail(List<Msg> messages, RuntimeContext context) {
+        try {
+            trimmer.trimAfterCompact(messages);
+        } catch (Exception e) {
+            log.warn("压缩后保留段裁剪异常, 按压缩结果继续推理, sessionId: {}", context.getSessionId(), e);
+        }
     }
 
     /**

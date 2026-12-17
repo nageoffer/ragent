@@ -25,6 +25,7 @@ import com.nageoffer.ai.ragent.agent.enums.AgentToolStatus;
 import com.nageoffer.ai.ragent.agent.model.AnthropicMessagesChatModel;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolBatchMiddleware;
 import com.nageoffer.ai.ragent.agent.tool.AgentToolExecutionFacts;
+import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -61,10 +62,12 @@ import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.model.transport.HttpRequest;
 import io.agentscope.core.model.transport.HttpResponse;
 import io.agentscope.core.model.transport.HttpTransport;
+import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.instrumentation.reactor.v3_1.ContextPropagationOperator;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
@@ -148,11 +151,14 @@ class AgentTraceEnrichmentMiddlewareTest {
     void setUp() {
         // 同一测试线程上别的测试类放行后会留下审核记录
         AgentInputReviewContext.take();
+        GlobalOpenTelemetry.resetForTest();
         exported = Collections.synchronizedList(new ArrayList<>());
         tracerProvider = SdkTracerProvider.builder()
                 .addSpanProcessor(new AgentIdentitySpanProcessor())
                 .addSpanProcessor(SimpleSpanProcessor.builder(new CollectingExporter(exported)).build())
                 .build();
+        // 审核期间的模型调用经 infra-ai 补写，走全局 tracer
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build());
         tracer = tracerProvider.get("test");
         facts = new AgentToolExecutionFacts(TASK_ID, Clock.systemUTC());
         tracingMiddleware = new RagentOtelTracingMiddleware(tracer);
@@ -163,6 +169,7 @@ class AgentTraceEnrichmentMiddlewareTest {
     @AfterEach
     void tearDown() {
         tracerProvider.close();
+        GlobalOpenTelemetry.resetForTest();
     }
 
     /**
@@ -450,13 +457,18 @@ class AgentTraceEnrichmentMiddlewareTest {
 
     /**
      * 审核跑在 Agent 启动之前：按它真实的起止时刻挂在根下，类型取注入的审核方式，身份照其它节点写
+     * 审核期间的模型调用补成它下面的 generation，用量与起止时刻照记下的写，身份从它抄
      */
     @Test
     void shouldAttachInputGuardUnderRootWithReviewWindow() {
         RuntimeContext ctx = askContext();
         Instant startedAt = Instant.parse("2026-11-25T08:00:00.100Z");
         Instant endedAt = Instant.parse("2026-11-25T08:00:00.950Z");
-        AgentInputReviewContext.set(startedAt, endedAt);
+        Instant callStartedAt = Instant.parse("2026-11-25T08:00:00.150Z");
+        Instant callEndedAt = Instant.parse("2026-11-25T08:00:00.900Z");
+        AgentInputReviewContext.set(startedAt, endedAt, List.of(new ModelGenerationSpans.DeferredGeneration(
+                "chat qwen4-35b-a3b", RagentAttributes.PURPOSE_INPUT_GUARD, "bailian", "qwen4-35b-a3b",
+                callStartedAt, callEndedAt, "{\"input\":120,\"output\":8,\"total\":128}", null)));
 
         driveTwoRounds(ctx);
 
@@ -468,6 +480,16 @@ class AgentTraceEnrichmentMiddlewareTest {
         assertThat(guard.getAttributes().get(RagentAttributes.INPUT_GUARD_TYPE)).isEqualTo("jev");
         assertThat(guard.getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo(CONVERSATION_ID);
         assertThat(guard.getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
+        SpanData call = span("chat qwen4-35b-a3b");
+        assertThat(call.getParentSpanId()).isEqualTo(guard.getSpanId());
+        assertThat(call.getStartEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(callStartedAt.toEpochMilli()));
+        assertThat(call.getEndEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(callEndedAt.toEpochMilli()));
+        assertThat(call.getAttributes().get(AgentTraceAttributes.OBSERVATION_TYPE)).isEqualTo("generation");
+        assertThat(call.getAttributes().get(RagentAttributes.GENERATION_PURPOSE)).isEqualTo("input_guard");
+        assertThat(call.getAttributes().get(AgentTraceAttributes.USAGE_DETAILS))
+                .isEqualTo("{\"input\":120,\"output\":8,\"total\":128}");
+        assertThat(call.getAttributes().get(AgentTraceAttributes.SESSION_ID)).isEqualTo(CONVERSATION_ID);
+        assertThat(call.getAttributes().get(RagentAttributes.TASK_ID)).isEqualTo(TASK_ID);
         assertThat(AgentInputReviewContext.take()).as("用过即清").isNull();
     }
 
@@ -554,7 +576,7 @@ class AgentTraceEnrichmentMiddlewareTest {
         RuntimeContext ctx = askContext();
         ctx.put(AgentTraceContextKeys.CONFIRM_MESSAGE_ID, CONFIRM_MESSAGE_ID);
         // 模拟同一线程上一次审核放行后没走到 Agent 留下的记录
-        AgentInputReviewContext.set(Instant.EPOCH, Instant.EPOCH);
+        AgentInputReviewContext.set(Instant.EPOCH, Instant.EPOCH, List.of());
         ToolUseBlock approved = leaveSubmit().withState(ToolCallState.ALLOWED);
         // 确认续跑由一条带确认结果元数据的空正文消息驱动
         Msg resume = UserMessage.builder().metadata(Map.of(Msg.METADATA_CONFIRM_RESULTS, List.of())).build();
