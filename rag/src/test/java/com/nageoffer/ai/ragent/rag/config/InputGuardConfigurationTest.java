@@ -20,6 +20,7 @@ package com.nageoffer.ai.ragent.rag.config;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.jev.JevClient;
 import com.nageoffer.ai.ragent.infra.jev.JevTarget;
+import com.nageoffer.ai.ragent.infra.model.ModelSelector;
 import com.nageoffer.ai.ragent.rag.core.guard.InputRiskDetector;
 import com.nageoffer.ai.ragent.rag.core.guard.JevInputRiskDetector;
 import com.nageoffer.ai.ragent.rag.core.guard.LlmInputRiskDetector;
@@ -44,7 +45,7 @@ class InputGuardConfigurationTest {
     @Test
     void shouldDefaultToLlm() {
         InputRiskDetector detector = configuration.inputRiskDetector(
-                bind(Map.of()), mock(LLMService.class), mock(PromptTemplateLoader.class), mock(JevClient.class));
+                bind(Map.of()), mock(LLMService.class), mock(ModelSelector.class), mock(PromptTemplateLoader.class), mock(JevClient.class));
 
         assertThat(detector).isInstanceOf(LlmInputRiskDetector.class);
     }
@@ -55,7 +56,7 @@ class InputGuardConfigurationTest {
         when(jevClient.requireTarget()).thenReturn(new JevTarget("http://jev", "key", "typesafe/jev-1.14", "zenmux"));
 
         InputRiskDetector detector = configuration.inputRiskDetector(
-                bind(Map.of("ragent.input-guard.type", "jev")), mock(LLMService.class), mock(PromptTemplateLoader.class), jevClient);
+                bind(Map.of("ragent.input-guard.type", "jev")), mock(LLMService.class), mock(ModelSelector.class), mock(PromptTemplateLoader.class), jevClient);
 
         assertThat(detector).isInstanceOf(JevInputRiskDetector.class);
         verify(jevClient).requireTarget();
@@ -64,7 +65,7 @@ class InputGuardConfigurationTest {
     @Test
     void shouldRequireCredentialsOnlyWhenAliyunSelected() {
         assertThatThrownBy(() -> configuration.inputRiskDetector(
-                bind(Map.of("ragent.input-guard.type", "aliyun")), mock(LLMService.class), mock(PromptTemplateLoader.class), mock(JevClient.class)))
+                bind(Map.of("ragent.input-guard.type", "aliyun")), mock(LLMService.class), mock(ModelSelector.class), mock(PromptTemplateLoader.class), mock(JevClient.class)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("access-key-id");
     }
@@ -90,6 +91,7 @@ class InputGuardConfigurationTest {
                 .withUserConfiguration(InputGuardConfiguration.class)
                 .withBean(InputGuardProperties.class, () -> bind(Map.of("ragent.input-guard.type", "aliyun")))
                 .withBean(LLMService.class, () -> mock(LLMService.class))
+                .withBean(ModelSelector.class, () -> mock(ModelSelector.class))
                 .withBean(PromptTemplateLoader.class, () -> mock(PromptTemplateLoader.class))
                 .withBean(JevClient.class, () -> mock(JevClient.class));
     }

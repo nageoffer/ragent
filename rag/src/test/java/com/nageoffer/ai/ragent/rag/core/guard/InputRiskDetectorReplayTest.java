@@ -59,7 +59,7 @@ class InputRiskDetectorReplayTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "BAILIAN_API_KEY", matches = ".+")
     void llmShouldMatchEveryReplayCase() throws Exception {
-        replay("llm", new LlmInputRiskDetector(bailianStandard(), new PromptTemplateLoader()));
+        replay("llm", new LlmInputRiskDetector(bailianStandard(), null, new PromptTemplateLoader()));
     }
 
     @Test

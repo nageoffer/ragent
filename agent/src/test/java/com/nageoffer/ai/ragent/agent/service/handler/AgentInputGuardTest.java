@@ -30,6 +30,7 @@ import com.nageoffer.ai.ragent.framework.exception.ServiceException;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.enums.ModelCapability;
 import com.nageoffer.ai.ragent.infra.jev.JevClient;
+import com.nageoffer.ai.ragent.infra.model.ModelSelector;
 import com.nageoffer.ai.ragent.infra.trace.ModelGenerationSpans;
 import com.nageoffer.ai.ragent.rag.config.InputGuardConfiguration;
 import com.nageoffer.ai.ragent.rag.config.InputGuardProperties;
@@ -141,7 +142,7 @@ class AgentInputGuardTest {
     void shouldNotLookUpHistoryWhenDetectorDoesNotAsk() {
         properties.setType(InputGuardProperties.Type.NONE);
         InputRiskDetector none = new InputGuardConfiguration()
-                .inputRiskDetector(properties, mock(LLMService.class), mock(PromptTemplateLoader.class), mock(JevClient.class));
+                .inputRiskDetector(properties, mock(LLMService.class), mock(ModelSelector.class), mock(PromptTemplateLoader.class), mock(JevClient.class));
 
         guard(none).check("t-1", USER_ID, CONVERSATION_ID, QUESTION);
 
