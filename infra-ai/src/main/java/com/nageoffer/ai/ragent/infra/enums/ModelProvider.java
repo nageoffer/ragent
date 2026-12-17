@@ -74,6 +74,11 @@ public enum ModelProvider {
     MINIMAX("minimax"),
 
     /**
+     * Atlas Cloud OpenAI-compatible model service
+     */
+    ATLAS_CLOUD("atlascloud"),
+
+    /**
      * ZenMux 聚合网关
      */
     ZENMUX("zenmux"),
