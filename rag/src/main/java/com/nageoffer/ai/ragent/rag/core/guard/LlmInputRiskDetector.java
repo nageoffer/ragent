@@ -17,6 +17,8 @@
 
 package com.nageoffer.ai.ragent.rag.core.guard;
 
+import cn.hutool.core.collection.CollUtil;
+import cn.hutool.core.util.StrUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,9 +26,12 @@ import com.nageoffer.ai.ragent.framework.convention.ChatMessage;
 import com.nageoffer.ai.ragent.framework.convention.ChatRequest;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.enums.Tier;
+import com.nageoffer.ai.ragent.infra.model.ModelSelector;
+import com.nageoffer.ai.ragent.infra.model.ModelTarget;
 import com.nageoffer.ai.ragent.infra.util.LLMResponseCleaner;
 import com.nageoffer.ai.ragent.rag.core.prompt.PromptTemplateLoader;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -34,12 +39,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static com.nageoffer.ai.ragent.rag.constant.RAGConstant.INPUT_RISK_REVIEW_PROMPT_PATH;
 
 /**
  * 大模型输入审核：规则作系统消息，待审数据（{@link InputRiskPayload}）作用户消息
  */
+@Slf4j
 @RequiredArgsConstructor
 public class LlmInputRiskDetector implements InputRiskDetector {
 
@@ -52,6 +59,7 @@ public class LlmInputRiskDetector implements InputRiskDetector {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final LLMService llmService;
+    private final ModelSelector modelSelector;
     private final PromptTemplateLoader promptTemplateLoader;
 
     @Override
@@ -68,13 +76,55 @@ public class LlmInputRiskDetector implements InputRiskDetector {
                 .build();
         // fast 档首选 qwen-flash 会把询问规则和后果的正常咨询判成违规（实网回放每句 10 次误拦 1–5 次），
         // standard 档首选 qwen4 回放无误判；fast 档另有检索改写、入库加工等共用，不整档换模型
-        return parse(llmService.chat(request, Tier.STANDARD));
+        String raw = llmService.chat(request, Tier.STANDARD);
+        try {
+            return parse(raw);
+        } catch (IllegalStateException firstError) {
+            return retry(request, raw, firstError);
+        }
+    }
+
+    private Set<InputRisk> retry(ChatRequest request, String firstRaw, IllegalStateException firstError) {
+        List<ModelTarget> candidates = modelSelector == null
+                ? List.of()
+                : modelSelector.selectChatCandidates(false, Tier.STANDARD);
+        ModelTarget primary = CollUtil.get(candidates, 0);
+        ModelTarget backup = CollUtil.get(candidates, 1);
+        String firstModel = describeModel(primary);
+        String retryModel = backup != null ? describeModel(backup) : firstModel;
+        String retryMode = backup != null ? "切换备用模型重试" : "沿用原模型重试";
+        log.warn("输入审核响应解析失败，准备{}。首选模型：{}，失败原因：{}，响应长度：{}，重试模型：{}",
+                retryMode, firstModel, firstError.getMessage(), StrUtil.length(firstRaw), retryModel);
+
+        String retryRaw;
+        try {
+            retryRaw = backup != null
+                    ? llmService.chat(request, Tier.STANDARD, backup.id())
+                    : llmService.chat(request, Tier.STANDARD);
+        } catch (RuntimeException e) {
+            log.warn("输入审核重试失败。重试情况：{}调用异常，首选模型：{}，重试模型：{}，失败原因：{}，最终审核结果：审核失败",
+                    retryMode, firstModel, retryModel, StrUtil.blankToDefault(e.getMessage(), e.getClass().getSimpleName()));
+            throw e;
+        }
+        try {
+            Set<InputRisk> risks = parse(retryRaw);
+            log.warn("输入审核重试成功。重试情况：{}，首选模型：{}，重试模型：{}，响应长度：{}，最终审核结果：{}",
+                    retryMode, firstModel, retryModel, StrUtil.length(retryRaw), formatVerdict(risks));
+            return risks;
+        } catch (IllegalStateException retryError) {
+            log.warn("输入审核重试失败。重试情况：{}，首选模型：{}，重试模型：{}，失败原因：{}，响应长度：{}，最终审核结果：审核失败",
+                    retryMode, firstModel, retryModel, retryError.getMessage(), StrUtil.length(retryRaw));
+            throw retryError;
+        }
     }
 
     private static Set<InputRisk> parse(String raw) {
+        if (StrUtil.isBlank(raw)) {
+            throw new IllegalStateException("审核模型输出为空");
+        }
         JsonNode risks;
         try {
-            risks = MAPPER.readTree(LLMResponseCleaner.stripMarkdownCodeFence(String.valueOf(raw))).path("risks");
+            risks = MAPPER.readTree(LLMResponseCleaner.stripMarkdownCodeFence(raw)).path("risks");
         } catch (JsonProcessingException e) {
             // 不挂原异常：Jackson 的报错会带上模型输出片段
             throw new IllegalStateException("审核模型输出不是合法 JSON");
@@ -90,6 +140,21 @@ public class LlmInputRiskDetector implements InputRiskDetector {
                     .orElseThrow(() -> new IllegalStateException("审核模型输出了未知风险类别")));
         }
         return result;
+    }
+
+    private static String describeModel(ModelTarget target) {
+        if (target == null) {
+            return "未知";
+        }
+        String model = target.candidate() == null ? null : target.candidate().getModel();
+        return StrUtil.blankToDefault(model, StrUtil.blankToDefault(target.id(), "未知"));
+    }
+
+    private static String formatVerdict(Set<InputRisk> risks) {
+        if (CollUtil.isEmpty(risks)) {
+            return "已放行";
+        }
+        return "已被拦截（" + risks.stream().sorted().map(InputRisk::getDisplayName).collect(Collectors.joining("、")) + "）";
     }
 
 }

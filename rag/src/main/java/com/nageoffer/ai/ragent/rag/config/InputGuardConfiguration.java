@@ -22,6 +22,7 @@ import com.aliyun.green20220302.Client;
 import com.aliyun.teaopenapi.models.Config;
 import com.nageoffer.ai.ragent.infra.chat.LLMService;
 import com.nageoffer.ai.ragent.infra.jev.JevClient;
+import com.nageoffer.ai.ragent.infra.model.ModelSelector;
 import com.nageoffer.ai.ragent.rag.core.guard.AliyunInputRiskDetector;
 import com.nageoffer.ai.ragent.rag.core.guard.InputRiskDetector;
 import com.nageoffer.ai.ragent.rag.core.guard.JevInputRiskDetector;
@@ -50,11 +51,12 @@ public class InputGuardConfiguration {
     @Bean
     public InputRiskDetector inputRiskDetector(InputGuardProperties properties,
                                                LLMService llmService,
+                                               ModelSelector modelSelector,
                                                PromptTemplateLoader promptTemplateLoader,
                                                JevClient jevClient) {
         log.info("用户提问审核方式：{}", properties.getType().getDisplayName());
         return switch (properties.getType()) {
-            case LLM -> new LlmInputRiskDetector(llmService, promptTemplateLoader);
+            case LLM -> new LlmInputRiskDetector(llmService, modelSelector, promptTemplateLoader);
             case ALIYUN -> new AliyunInputRiskDetector(aliyunClient(properties.getAliyun()));
             case JEV -> new JevInputRiskDetector(jevClient, promptTemplateLoader);
             case NONE -> {
