@@ -163,6 +163,10 @@ export interface ModelCandidate {
   supportsThinking?: boolean | null;
 }
 
+export async function getSystemEngine(): Promise<EngineSettings> {
+  return api.get<EngineSettings, EngineSettings>("/system/engine");
+}
+
 export async function getSystemSettings(): Promise<SystemSettings> {
   return api.get<SystemSettings, SystemSettings>("/system/settings");
 }

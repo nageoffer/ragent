@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.agent.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.nageoffer.ai.ragent.agent.config.AgentProperties;
 import com.nageoffer.ai.ragent.agent.controller.vo.SystemSettingsVO;
 import com.nageoffer.ai.ragent.agent.controller.vo.SystemSettingsVO.AISettings;
@@ -85,9 +86,20 @@ public class SystemSettingsController {
     private DataSize maxRequestSize;
 
     /**
+     * 仅返回当前编排引擎类型，供已登录用户初始化前台视图
+     */
+    @GetMapping("/system/engine")
+    public Result<SystemSettingsVO.EngineSettings> engine() {
+        return Results.success(SystemSettingsVO.EngineSettings.builder()
+                .type(orchestrationProperties.getMode().name().toLowerCase(Locale.ROOT))
+                .build());
+    }
+
+    /**
      * 汇总已绑定配置，Agent 专属参数仅在该引擎启用时返回
      */
     @GetMapping("/system/settings")
+    @SaCheckRole("admin")
     public Result<SystemSettingsVO> settings() {
         SystemSettingsVO response = SystemSettingsVO.builder()
                 .engine(SystemSettingsVO.EngineSettings.builder()

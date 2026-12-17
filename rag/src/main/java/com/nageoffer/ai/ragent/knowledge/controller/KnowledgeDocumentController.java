@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.knowledge.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.nageoffer.ai.ragent.knowledge.controller.request.KnowledgeDocumentPageRequest;
@@ -62,6 +63,7 @@ import java.util.Map;
 @RestController
 @RequiredArgsConstructor
 @Validated
+@SaCheckRole("admin")
 public class KnowledgeDocumentController {
 
     private final KnowledgeDocumentService documentService;

@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.nageoffer.ai.ragent.rag.controller.request.IntentNodeBatchRequest;
 import com.nageoffer.ai.ragent.rag.controller.request.IntentNodeCreateRequest;
 import com.nageoffer.ai.ragent.rag.controller.vo.IntentNodeTreeVO;
@@ -41,6 +42,7 @@ import java.util.List;
  */
 @RestController
 @RequiredArgsConstructor
+@SaCheckRole("admin")
 public class IntentTreeController {
 
     private final IntentTreeService intentTreeService;

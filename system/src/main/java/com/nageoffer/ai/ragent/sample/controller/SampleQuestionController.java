@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.sample.controller;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.nageoffer.ai.ragent.framework.convention.Result;
 import com.nageoffer.ai.ragent.framework.web.Results;
@@ -62,6 +63,7 @@ public class SampleQuestionController {
      * 分页查询示例问题列表
      */
     @GetMapping
+    @SaCheckRole("admin")
     public Result<IPage<SampleQuestionVO>> pageQuery(SampleQuestionPageRequest requestParam) {
         return Results.success(sampleQuestionService.pageQuery(requestParam));
     }
@@ -70,6 +72,7 @@ public class SampleQuestionController {
      * 查询示例问题详情
      */
     @GetMapping("/{id}")
+    @SaCheckRole("admin")
     public Result<SampleQuestionVO> queryById(@PathVariable String id) {
         return Results.success(sampleQuestionService.queryById(id));
     }
@@ -78,6 +81,7 @@ public class SampleQuestionController {
      * 创建示例问题
      */
     @PostMapping
+    @SaCheckRole("admin")
     public Result<String> create(@RequestBody SampleQuestionCreateRequest requestParam) {
         return Results.success(sampleQuestionService.create(requestParam));
     }
@@ -86,6 +90,7 @@ public class SampleQuestionController {
      * 更新示例问题
      */
     @PutMapping("/{id}")
+    @SaCheckRole("admin")
     public Result<Void> update(@PathVariable String id, @RequestBody SampleQuestionUpdateRequest requestParam) {
         sampleQuestionService.update(id, requestParam);
         return Results.success();
@@ -95,6 +100,7 @@ public class SampleQuestionController {
      * 删除示例问题
      */
     @DeleteMapping("/{id}")
+    @SaCheckRole("admin")
     public Result<Void> delete(@PathVariable String id) {
         sampleQuestionService.delete(id);
         return Results.success();

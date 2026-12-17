@@ -17,6 +17,7 @@
 
 package com.nageoffer.ai.ragent.rag.eval;
 
+import cn.dev33.satoken.annotation.SaCheckRole;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.nageoffer.ai.ragent.framework.convention.RetrievedChunk;
@@ -50,6 +51,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequiredArgsConstructor
+@SaCheckRole("admin")
 @ConditionalOnProperty(prefix = "ragent.eval", name = "enabled", havingValue = "true")
 public class EvalController {
 
