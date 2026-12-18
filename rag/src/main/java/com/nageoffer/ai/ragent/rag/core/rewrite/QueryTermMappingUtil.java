@@ -47,8 +47,11 @@ public class QueryTermMappingUtil {
             sb.append(text, idx, hit);
 
             // 判断当前位置是否已经是 targetTerm 的开头
+            // 只有扩张映射（target 比 source 长）才需要防重复；否则 target 是 source 前缀时，
+            // 每次命中都会满足 startsWith，缩短映射会被误判成「已归一化」而跳过
             boolean alreadyTarget =
                     targetTerm != null
+                            && targetLen > sourceLen
                             && hit + targetLen <= len
                             && text.startsWith(targetTerm, hit);
 
