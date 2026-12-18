@@ -88,7 +88,10 @@ public final class IdempotentSubmitAspect {
             // 执行标记了防重复提交注解的方法原逻辑
             result = joinPoint.proceed();
         } finally {
-            lock.unlock();
+            // 锁可能已因租期到期被释放并由其他线程持有，校验归属后再释放，避免 unlock 抛 IllegalMonitorStateException 覆盖业务异常
+            if (lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
         return result;
     }
