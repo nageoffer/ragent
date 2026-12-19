@@ -84,7 +84,7 @@ public final class JsonResponseParser {
         }
         int objEnd = raw.lastIndexOf('}');
         int arrEnd = raw.lastIndexOf(']');
-        int end = Math.max(objEnd, arrEnd);
+        int end = raw.charAt(start) == '{' ? objEnd : arrEnd;
         if (end < 0 || end <= start) {
             return raw.substring(start);
         }
