@@ -27,6 +27,7 @@ import io.agentscope.core.tool.mcp.McpClientBuilder;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -41,6 +42,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -54,6 +56,15 @@ class McpHttpProtocolTest {
 
     @Autowired
     private OrderMapper orderMapper;
+
+    /**
+     * The mock is a bean of the Spring test context, which outlives a test (and is reused when the test runs again in
+     * the same JVM), so forget the calls an earlier run made before verifying this run's call.
+     */
+    @BeforeEach
+    void clearMapperInvocations() {
+        clearInvocations(orderMapper);
+    }
 
     @Test
     void shouldDiscoverAndCallToolsWithUserMetaOverHttp() {
