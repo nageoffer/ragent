@@ -291,7 +291,12 @@ public final class FairDistributedRateLimiter {
             try {
                 req.onAcquiredExecutor().execute(r);
             } catch (Exception ex) {
-                log.warn("[{}] {} 提交失败，回调被丢弃", name, label, ex);
+                log.warn("[{}] {} 提交失败，改在当前线程执行兜底回调", name, label, ex);
+                try {
+                    r.run();
+                } catch (Exception callbackEx) {
+                    log.warn("[{}] {} 在当前线程执行失败", name, label, callbackEx);
+                }
             }
         }
     }
