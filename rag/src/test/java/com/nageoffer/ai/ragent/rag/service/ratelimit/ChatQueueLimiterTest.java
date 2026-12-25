@@ -175,6 +175,36 @@ class ChatQueueLimiterTest {
         verify(memoryService, times(2)).append(anyString(), eq(USER_ID), any());
     }
 
+    @Test
+    void shouldRunTimeoutCallbackWhenExecutorRejectsBothSubmissions() throws Exception {
+        when(semaphore.availablePermits()).thenReturn(1);
+        when(semaphore.tryAcquire(anyLong(), anyLong(), any())).thenReturn("permit-1");
+        when(redissonClient.getScript(eq(StringCodec.INSTANCE))).thenReturn(script);
+        doReturn(List.of(1L, 1L)).when(script).eval(
+                eq(RScript.Mode.READ_WRITE),
+                anyString(),
+                eq(RScript.ReturnType.LIST),
+                anyList(),
+                any(),
+                any(),
+                any());
+
+        CountDownLatch acquired = new CountDownLatch(1);
+        CountDownLatch timedOut = new CountDownLatch(1);
+        rateLimiter.acquire(FairDistributedRateLimiter.AcquireRequest.builder()
+                .maxWaitMillis(1000)
+                .onAcquired(acquired::countDown)
+                .onTimeout(timedOut::countDown)
+                .onAcquiredExecutor(command -> {
+                    throw new java.util.concurrent.RejectedExecutionException("executor saturated");
+                })
+                .build());
+
+        assertTrue(timedOut.await(3, TimeUnit.SECONDS), "onTimeout should run after both submissions are rejected");
+        assertEquals(1, acquired.getCount(), "onAcquired must not run after rejection");
+        verify(semaphore).release("permit-1");
+    }
+
     private static void setUserContext() {
         UserContext.set(LoginUser.builder().userId(USER_ID).username("tester").role("user").build());
     }
