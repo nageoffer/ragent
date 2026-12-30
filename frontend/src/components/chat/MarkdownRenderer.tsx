@@ -150,26 +150,7 @@ function parseCitationIndex(href: string | undefined) {
   return match ? Number(match[1]) : null;
 }
 
-/**
- * 收集本条回答里可渲染为角标的编号
- *
- * 只有正文出现过规范角标 `[N](#cite-N)`，才认为模型处于引用模式：此时把它漏写成
- * `[N]`、`【N】` 的兄弟角标一并补齐。引用功能关闭（或模型没有标注）时返回空集合，
- * 正文里的 `[1]` 保持原样，不会被误升级成来源角标
- */
-function resolveCitationIndexes(content: string, sources?: SourceRef[]) {
-  const result = new Set<number>();
-  for (const match of content.matchAll(/\[([1-9]\d*)\]\(#cite-\1\)/g)) {
-    result.add(Number(match[1]));
-  }
-  if (result.size === 0) {
-    return [];
-  }
-  sources?.forEach((source) => {
-    if (typeof source.index === "number") result.add(source.index);
-  });
-  return [...result];
-}
+import { resolveCitationIndexes } from "@/components/chat/citationIndexes";
 
 export function MarkdownRenderer({ content, messageId, sources }: MarkdownRendererProps) {
   const theme = useThemeStore((state) => state.theme);
